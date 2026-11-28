@@ -51,12 +51,67 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
   void initState() {
     super.initState();
     _selectedItems = {
-      for (int i = 0; i < widget.order.items.length; i++) i: true,
+      for (int i = 0; i < widget.order.items.length; i++)
+        i: _remainingQtyFor(i) > 0,
     };
     _returnQuantities = {
-      for (int i = 0; i < widget.order.items.length; i++) i: widget.order.items[i].quantity,
+      for (int i = 0; i < widget.order.items.length; i++)
+        i: _remainingQtyFor(i),
     };
     _recalculateDefaultRefund();
+  }
+
+  int _alreadyReturnedQtyFor(int index) {
+    if (widget.order.isReturned) {
+      return widget.order.items[index].quantity;
+    }
+    final item = widget.order.items[index];
+    int returned = 0;
+    for (final ret in widget.order.returnHistory) {
+      final retItems = ret['items'];
+      if (retItems is! List) continue;
+      for (final rItem in retItems) {
+        if (rItem is! Map) continue;
+        final rProdId = (rItem['productId'] ?? '').toString().trim();
+        final rTitle = (rItem['title'] ?? '').toString().trim();
+        final rVarRaw = rItem['selectedVariation'];
+        final Map<String, String> rVar = rVarRaw is Map
+            ? rVarRaw.map((k, v) => MapEntry(k.toString(), v.toString()))
+            : {};
+
+        final bool prodMatch = item.productId.isNotEmpty && rProdId.isNotEmpty
+            ? rProdId == item.productId
+            : rTitle == item.formattedTitleWithBrand || rTitle == item.title;
+        if (!prodMatch) continue;
+
+        if (item.selectedVariation.isNotEmpty || rVar.isNotEmpty) {
+          if (item.selectedVariation.length != rVar.length) continue;
+          bool varMatch = true;
+          for (final entry in item.selectedVariation.entries) {
+            if (rVar[entry.key] != entry.value) {
+              varMatch = false;
+              break;
+            }
+          }
+          if (!varMatch) continue;
+        }
+
+        returned += (rItem['quantity'] as num?)?.toInt() ?? 0;
+      }
+    }
+    return returned.clamp(0, item.quantity);
+  }
+
+  int _remainingQtyFor(int index) {
+    final item = widget.order.items[index];
+    return (item.quantity - _alreadyReturnedQtyFor(index)).clamp(0, item.quantity);
+  }
+
+  bool get _hasAnyReturnableItems {
+    for (int i = 0; i < widget.order.items.length; i++) {
+      if (_remainingQtyFor(i) > 0) return true;
+    }
+    return false;
   }
 
   @override
@@ -123,18 +178,25 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
 
   bool _isFullReturn() {
     for (int i = 0; i < widget.order.items.length; i++) {
+      final remaining = _remainingQtyFor(i);
+      if (remaining <= 0) continue;
       if (_selectedItems[i] != true) return false;
-      if ((_returnQuantities[i] ?? 0) < widget.order.items[i].quantity) return false;
+      if ((_returnQuantities[i] ?? 0) < remaining) return false;
     }
     return true;
   }
 
   Future<void> _submitReturn() async {
-    final selectedIndices = _selectedItems.entries.where((e) => e.value).map((e) => e.key).toList();
+    final selectedIndices = _selectedItems.entries
+        .where((e) => e.value && _remainingQtyFor(e.key) > 0)
+        .map((e) => e.key)
+        .toList();
     if (selectedIndices.isEmpty) {
       HelperFun.errorSnackbar(
         title: 'alert'.tr,
-        message: 'select_at_least_one_item_return'.tr,
+        message: _hasAnyReturnableItems
+            ? 'select_at_least_one_item_return'.tr
+            : 'تم إرجاع جميع أصناف هذا الطلب مسبقاً',
       );
       return;
     }
@@ -150,6 +212,7 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
       final returnQty = _returnQuantities[index] ?? item.quantity;
       itemsToReturn.add({
         'productId': item.productId,
+        if (item.variationId.isNotEmpty) 'variationId': item.variationId,
         'title': item.formattedTitleWithBrand,
         'brand': item.brand,
         'sku': item.sku,
@@ -255,15 +318,18 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
                           Row(
                             children: [
                               TextButton(
-                                onPressed: () {
-                                  setState(() {
-                                    for (int i = 0; i < widget.order.items.length; i++) {
-                                      _selectedItems[i] = true;
-                                      _returnQuantities[i] = widget.order.items[i].quantity;
-                                    }
-                                    _recalculateDefaultRefund();
-                                  });
-                                },
+                                onPressed: _hasAnyReturnableItems
+                                    ? () {
+                                        setState(() {
+                                          for (int i = 0; i < widget.order.items.length; i++) {
+                                            final rem = _remainingQtyFor(i);
+                                            _selectedItems[i] = rem > 0;
+                                            _returnQuantities[i] = rem;
+                                          }
+                                          _recalculateDefaultRefund();
+                                        });
+                                      }
+                                    : null,
                                 child: Text('select_all'.tr, style: const TextStyle(fontSize: 11.5)),
                               ),
                               TextButton(
@@ -291,15 +357,20 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
                         separatorBuilder: (_, _) => const SizedBox(height: 8),
                         itemBuilder: (context, index) {
                           final item = widget.order.items[index];
-                          final isSelected = _selectedItems[index] == true;
-                          final currentQty = _returnQuantities[index] ?? item.quantity;
+                          final remainingQty = _remainingQtyFor(index);
+                          final alreadyReturned = _alreadyReturnedQtyFor(index);
+                          final isAlreadyReturned = remainingQty <= 0;
+                          final isSelected = !isAlreadyReturned && _selectedItems[index] == true;
+                          final currentQty = (_returnQuantities[index] ?? remainingQty).clamp(0, remainingQty);
 
                           return Container(
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
-                              color: isSelected
-                                  ? const Color(0xFFF97316).withValues(alpha: 0.06)
-                                  : (isDark ? AppColor.darkSubCard : AppColor.lightSubCard),
+                              color: isAlreadyReturned
+                                  ? (isDark ? Colors.white10 : Colors.grey.shade100)
+                                  : isSelected
+                                      ? const Color(0xFFF97316).withValues(alpha: 0.06)
+                                      : (isDark ? AppColor.darkSubCard : AppColor.lightSubCard),
                               borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd),
                               border: Border.all(
                                 color: isSelected
@@ -312,12 +383,14 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
                                 Checkbox(
                                   value: isSelected,
                                   activeColor: const Color(0xFFF97316),
-                                  onChanged: (val) {
-                                    setState(() {
-                                      _selectedItems[index] = val ?? false;
-                                      _recalculateDefaultRefund();
-                                    });
-                                  },
+                                  onChanged: isAlreadyReturned
+                                      ? null
+                                      : (val) {
+                                          setState(() {
+                                            _selectedItems[index] = val ?? false;
+                                            _recalculateDefaultRefund();
+                                          });
+                                        },
                                 ),
                                 const SizedBox(width: 6),
 
@@ -349,12 +422,22 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
                                         }),
                                         style: const TextStyle(fontSize: 11, color: AppColor.primary, fontWeight: FontWeight.w600),
                                       ),
+                                      if (isAlreadyReturned)
+                                        const Text(
+                                          'تم إرجاعه بالكامل (لا يمكن إرجاعه مرة أخرى)',
+                                          style: TextStyle(fontSize: 10.5, color: Colors.redAccent, fontWeight: FontWeight.w700),
+                                        )
+                                      else if (alreadyReturned > 0)
+                                        Text(
+                                          'تم إرجاع $alreadyReturned • المتبقي القابل للإرجاع: $remainingQty',
+                                          style: const TextStyle(fontSize: 10.5, color: Color(0xFFF97316), fontWeight: FontWeight.w700),
+                                        ),
                                     ],
                                   ),
                                 ),
 
                                 // Quantity Controls
-                                if (isSelected) ...[
+                                if (isSelected && remainingQty > 0) ...[
                                   Container(
                                     decoration: BoxDecoration(
                                       color: isDark ? AppColor.darkCard : Colors.white,
@@ -388,7 +471,7 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
                                           icon: const Icon(Icons.add_rounded, size: 16),
                                           padding: EdgeInsets.zero,
                                           constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                          onPressed: currentQty < item.quantity
+                                          onPressed: currentQty < remainingQty
                                               ? () {
                                                   setState(() {
                                                     _returnQuantities[index] = currentQty + 1;
@@ -547,7 +630,7 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
                       ),
                       const SizedBox(width: 8),
                       ElevatedButton.icon(
-                        onPressed: _isSubmitting ? null : _submitReturn,
+                        onPressed: (_isSubmitting || !_hasAnyReturnableItems) ? null : _submitReturn,
                         icon: _isSubmitting
                             ? const SizedBox(
                                 width: 16,

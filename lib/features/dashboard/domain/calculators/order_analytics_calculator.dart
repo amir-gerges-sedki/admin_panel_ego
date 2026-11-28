@@ -209,9 +209,10 @@ class OrderAnalyticsCalculator {
         continue;
       }
 
-      // Net revenue = totalAmount - refundedAmount
-      final refunded = order.refundedAmount.clamp(0.0, order.totalAmount);
-      final netOrderRevenue = (order.totalAmount - refunded).clamp(0.0, double.infinity);
+      // Net product revenue = (totalAmount - shippingCost) - refundedAmount
+      final productGross = (order.totalAmount - order.shippingCost).clamp(0.0, order.totalAmount);
+      final refunded = order.refundedAmount.clamp(0.0, productGross);
+      final netOrderRevenue = (productGross - refunded).clamp(0.0, double.infinity);
 
       if (refunded > 0) {
         totalRefunded += refunded;
@@ -361,7 +362,8 @@ class OrderAnalyticsCalculator {
 
         if (!isDelivered) continue;
 
-        final netOrderRev = (o.totalAmount - o.refundedAmount).clamp(0.0, double.infinity);
+        final productGross = (o.totalAmount - o.shippingCost).clamp(0.0, o.totalAmount);
+        final netOrderRev = (productGross - o.refundedAmount).clamp(0.0, double.infinity);
         final blockHour = (o.orderDate.hour ~/ 4) * 4;
         final label = '${blockHour.toString().padLeft(2, '0')}:00';
         if (pointsMap.containsKey(label)) {
@@ -404,7 +406,8 @@ class OrderAnalyticsCalculator {
 
         if (!isDelivered) continue;
 
-        final netOrderRev = (order.totalAmount - order.refundedAmount).clamp(0.0, double.infinity);
+        final productGross = (order.totalAmount - order.shippingCost).clamp(0.0, order.totalAmount);
+        final netOrderRev = (productGross - order.refundedAmount).clamp(0.0, double.infinity);
 
         // Find matching day bucket
         final orderDayStr = DateFormat('E d/M').format(order.orderDate);

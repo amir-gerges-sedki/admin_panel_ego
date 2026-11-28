@@ -41,10 +41,11 @@ class StatusChip extends StatelessWidget {
       case 'delivered':
       case 'completed':
         return StatusChip(label: statusStr, status: StatusType.delivered);
+      case 'partially_returned':
+        return const StatusChip(label: 'مرتجع جزئي', status: StatusType.returned);
       case 'returned':
       case 'refunded':
       case 'return':
-      case 'partially_returned':
       case 'مرتجع':
       case 'إرجاع':
         return StatusChip(label: statusStr.isEmpty ? 'Returned' : statusStr, status: StatusType.returned);

@@ -41,6 +41,7 @@ DateTime? _parseNullableDateTime(dynamic date) {
 
 class OrderItemModel extends Equatable {
   final String productId;
+  final String variationId;
   final String title;
   final double price;
   final double? originalPrice;
@@ -53,6 +54,7 @@ class OrderItemModel extends Equatable {
 
   const OrderItemModel({
     required this.productId,
+    this.variationId = '',
     required this.title,
     required this.price,
     this.originalPrice,
@@ -388,8 +390,15 @@ class OrderItemModel extends Equatable {
       }
     }
 
+    final variationId = json['variationId']?.toString() ??
+        json['VariationId']?.toString() ??
+        json['variation_id']?.toString() ??
+        prodMap?['variationId']?.toString() ??
+        '';
+
     return OrderItemModel(
       productId: productId,
+      variationId: variationId,
       title: title,
       price: price,
       originalPrice: (originalPrice != null && originalPrice > price) ? originalPrice : null,
@@ -414,6 +423,7 @@ class OrderItemModel extends Equatable {
 
   Map<String, dynamic> toJson() => {
         'productId': productId,
+        if (variationId.isNotEmpty) 'variationId': variationId,
         'title': title,
         'price': price,
         if (originalPrice != null) 'originalPrice': originalPrice,
@@ -708,6 +718,8 @@ class OrderModel extends Equatable {
   final double shippingCost;
   final double taxFee;
   final double discount;
+  final double pointsDiscount;
+  final int pointsRedeemed;
   final String couponCode;
   final double totalAmount;
   final String orderNotes;
@@ -733,6 +745,8 @@ class OrderModel extends Equatable {
     required this.shippingCost,
     this.taxFee = 0.0,
     this.discount = 0.0,
+    this.pointsDiscount = 0.0,
+    this.pointsRedeemed = 0,
     this.couponCode = '',
     required this.totalAmount,
     this.orderNotes = '',
@@ -1015,6 +1029,17 @@ class OrderModel extends Equatable {
             '')
         .toString();
 
+    final pointsDiscount = _parseDouble(
+      json['pointsDiscount'] ??
+          json['PointsDiscount'] ??
+          extraFieldsMap?['pointsDiscount'],
+    );
+    final pointsRedeemed = _parseInt(
+      json['pointsRedeemed'] ??
+          json['PointsRedeemed'] ??
+          extraFieldsMap?['pointsRedeemed'],
+    );
+
     // If no items in array, check for single product top-level fields
     if (parsedItems.isEmpty) {
       final singleTitle = json['title']?.toString() ??
@@ -1162,6 +1187,8 @@ class OrderModel extends Equatable {
       shippingCost: parsedShippingCost,
       taxFee: taxFee,
       discount: discount,
+      pointsDiscount: pointsDiscount,
+      pointsRedeemed: pointsRedeemed,
       couponCode: couponCode,
       totalAmount: finalTotal,
       orderNotes: orderNotes,

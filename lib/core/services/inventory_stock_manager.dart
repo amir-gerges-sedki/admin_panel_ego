@@ -139,19 +139,31 @@ class InventoryStockManager {
 
           bool isMatch = false;
 
-          // Match by variationId
-          if (item.variationId != null && item.variationId!.isNotEmpty && vId == item.variationId) {
+          // Match by variationId (id or sku)
+          if (item.variationId != null &&
+              item.variationId!.isNotEmpty &&
+              (vId == item.variationId || vSku == item.variationId)) {
             isMatch = true;
           }
           // Match by variation SKU
           else if (item.sku != null && item.sku!.isNotEmpty && vSku == item.sku) {
             isMatch = true;
           }
-          // Match by attributeValues map
+          // Match by attributeValues map (case-insensitive keys and values)
           else if (item.selectedAttributes != null && item.selectedAttributes!.isNotEmpty && vAttrs is Map) {
             bool allMatch = true;
             item.selectedAttributes!.forEach((k, val) {
-              final vVal = vAttrs[k]?.toString().trim().toLowerCase();
+              final kLower = k.trim().toLowerCase();
+              String? matchedKey;
+              for (final vk in vAttrs.keys) {
+                if (vk.toString().trim().toLowerCase() == kLower) {
+                  matchedKey = vk.toString();
+                  break;
+                }
+              }
+              final vVal = matchedKey != null
+                  ? vAttrs[matchedKey]?.toString().trim().toLowerCase()
+                  : null;
               if (vVal != val.trim().toLowerCase()) {
                 allMatch = false;
               }

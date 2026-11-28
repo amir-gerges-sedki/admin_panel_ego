@@ -5,6 +5,7 @@ import '../models/product_model.dart';
 
 abstract class ProductRemoteDataSource {
   Future<List<ProductModel>> getProducts();
+  Stream<List<ProductModel>> getProductsStream();
   Future<void> saveProduct(ProductModel product);
   Future<void> deleteProduct(String productId);
 }
@@ -31,6 +32,17 @@ class ProductRemoteDataSourceImpl implements ProductRemoteDataSource {
       debugPrint('Firestore Products fetch note: $e');
       return [];
     }
+  }
+
+  @override
+  Stream<List<ProductModel>> getProductsStream() {
+    return _productsCollection.snapshots().map((snapshot) {
+      return snapshot.docs.map((doc) {
+        final data = Map<String, dynamic>.from(doc.data());
+        data['id'] = doc.id;
+        return ProductModel.fromJson(data);
+      }).toList();
+    });
   }
 
   @override

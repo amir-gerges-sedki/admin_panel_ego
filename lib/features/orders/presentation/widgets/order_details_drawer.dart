@@ -235,7 +235,14 @@ class OrderDetailsDrawer extends StatelessWidget {
             const SizedBox(height: AppSizes.md),
             OrderStatusDispatcher(
               currentStatus: order.status,
-              onStatusSelected: (newStatus) {
+              onStatusSelected: (newStatus) async {
+                if (newStatus.toLowerCase().trim() == 'returned') {
+                  final returned = await OrderReturnDialog.show(context, order);
+                  if (returned == true && context.mounted && Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
+                  }
+                  return;
+                }
                 onStatusChanged?.call(newStatus);
                 if (Navigator.of(context).canPop()) {
                   Navigator.of(context).pop();
@@ -695,13 +702,23 @@ class OrderDetailsDrawer extends StatelessWidget {
             const SizedBox(height: 4),
             _buildPriceRow('tax_fee'.tr, AppFormatters.formatEGP(order.taxFee)),
           ],
-          if (order.discount > 0) ...[
+          if ((order.discount - order.pointsDiscount) > 0.01) ...[
             const SizedBox(height: 4),
             _buildPriceRow(
               order.couponCode.isNotEmpty
                   ? '${'discount_applied'.tr} (${order.couponCode})'
                   : 'discount_applied'.tr,
-              '- ${AppFormatters.formatEGP(order.discount)}',
+              '- ${AppFormatters.formatEGP((order.discount - order.pointsDiscount).clamp(0.0, order.discount))}',
+              isDiscount: true,
+            ),
+          ],
+          if (order.pointsDiscount > 0.01) ...[
+            const SizedBox(height: 4),
+            _buildPriceRow(
+              order.pointsRedeemed > 0
+                  ? 'خصم نقاط الولاء (${order.pointsRedeemed} نقطة)'
+                  : 'خصم نقاط الولاء',
+              '- ${AppFormatters.formatEGP(order.pointsDiscount)}',
               isDiscount: true,
             ),
           ],
@@ -794,21 +811,35 @@ class OrderDetailsDrawer extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
-            onPressed: () async {
-              final returned = await OrderReturnDialog.show(context, order);
-              if (returned == true && context.mounted) {
-                Navigator.of(context).pop();
-              }
-            },
-            icon: const Icon(Icons.assignment_return_rounded, size: 16, color: Color(0xFFF97316)),
-            label: const Text(
-              'تسجيل مرتجع / استرداد للأصناف',
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFFF97316)),
+            onPressed: order.isReturned
+                ? null
+                : () async {
+                    final returned = await OrderReturnDialog.show(context, order);
+                    if (returned == true && context.mounted) {
+                      Navigator.of(context).pop();
+                    }
+                  },
+            icon: Icon(
+              Icons.assignment_return_rounded,
+              size: 16,
+              color: order.isReturned ? Colors.grey : const Color(0xFFF97316),
+            ),
+            label: Text(
+              order.isReturned ? 'تم إرجاع الطلب بالكامل' : 'تسجيل مرتجع / استرداد للأصناف',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: order.isReturned ? Colors.grey : const Color(0xFFF97316),
+              ),
             ),
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 10),
-              side: BorderSide(color: const Color(0xFFF97316).withValues(alpha: 0.5)),
-              backgroundColor: const Color(0xFFF97316).withValues(alpha: 0.08),
+              side: BorderSide(
+                color: (order.isReturned ? Colors.grey : const Color(0xFFF97316))
+                    .withValues(alpha: 0.5),
+              ),
+              backgroundColor: (order.isReturned ? Colors.grey : const Color(0xFFF97316))
+                  .withValues(alpha: 0.08),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd)),
             ),
           ),
@@ -870,21 +901,37 @@ class OrderDetailsDrawer extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
-          onPressed: () async {
-            final returned = await OrderReturnDialog.show(context, order);
-            if (returned == true && context.mounted) {
-              Navigator.of(context).pop();
-            }
-          },
-          icon: const Icon(Icons.assignment_return_rounded, size: 16, color: Color(0xFFF97316)),
-          label: const Text(
-            'تسجيل مرتجع / استرداد للأصناف (Return Items)',
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFFF97316)),
+          onPressed: order.isReturned
+              ? null
+              : () async {
+                  final returned = await OrderReturnDialog.show(context, order);
+                  if (returned == true && context.mounted) {
+                    Navigator.of(context).pop();
+                  }
+                },
+          icon: Icon(
+            Icons.assignment_return_rounded,
+            size: 16,
+            color: order.isReturned ? Colors.grey : const Color(0xFFF97316),
+          ),
+          label: Text(
+            order.isReturned
+                ? 'تم إرجاع الطلب بالكامل'
+                : 'تسجيل مرتجع / استرداد للأصناف (Return Items)',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: order.isReturned ? Colors.grey : const Color(0xFFF97316),
+            ),
           ),
           style: OutlinedButton.styleFrom(
             padding: const EdgeInsets.symmetric(vertical: 10),
-            side: BorderSide(color: const Color(0xFFF97316).withValues(alpha: 0.5)),
-            backgroundColor: const Color(0xFFF97316).withValues(alpha: 0.08),
+            side: BorderSide(
+              color: (order.isReturned ? Colors.grey : const Color(0xFFF97316))
+                  .withValues(alpha: 0.5),
+            ),
+            backgroundColor: (order.isReturned ? Colors.grey : const Color(0xFFF97316))
+                .withValues(alpha: 0.08),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd)),
           ),
         ),

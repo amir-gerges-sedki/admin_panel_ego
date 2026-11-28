@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/services/fcm_push_service.dart';
 import '../../../../core/services/firebase_service.dart';
 import '../../../../core/services/inventory_stock_manager.dart';
+import '../../../customers/domain/services/loyalty_service.dart';
 import '../models/order_model.dart';
 
 abstract class OrderRemoteDataSource {
@@ -156,12 +157,60 @@ class OrderRemoteDataSourceImpl implements OrderRemoteDataSource {
         debugPrint(
           '✅ Updating Order doc ${matchedDoc.id} with status: $newStatus (stockDeducted: $newStockDeducted)',
         );
-        await matchedDoc.reference.update({
+        final statusUpdatePayload = <String, dynamic>{
           'status': targetStatus,
           'stockDeducted': newStockDeducted,
           'isRead': false,
           'updatedAt': nowIso,
-        });
+        };
+
+        // Loyalty points lifecycle:
+        // - Award points ONLY when order becomes 'delivered' (if not already awarded)
+        // - Revoke awarded points if order is cancelled/returned after being delivered
+        if (targetUserId != null &&
+            targetUserId.isNotEmpty &&
+            targetUserId != 'guest') {
+          if (targetStatus == 'delivered' &&
+              orderData['loyaltyPointsAwarded'] != true) {
+            final totalAmt =
+                (orderData['totalAmount'] as num?)?.toDouble() ??
+                (orderData['totalPrice'] as num?)?.toDouble() ??
+                0.0;
+            final refundedAmt =
+                (orderData['refundedAmount'] as num?)?.toDouble() ?? 0.0;
+            final netOrderAmt = (totalAmt - refundedAmt).clamp(0.0, totalAmt);
+            final earnedPts = LoyaltyService.calculateEarnedPoints(netOrderAmt);
+            if (earnedPts > 0) {
+              await _adjustUserLoyaltyPoints(targetUserId, earnedPts);
+              statusUpdatePayload['loyaltyPointsEarned'] = earnedPts;
+              statusUpdatePayload['loyaltyPointsAwarded'] = true;
+            }
+          } else if (isCancelledTarget) {
+            if (orderData['loyaltyPointsAwarded'] == true) {
+              final ptsToRevoke =
+                  (orderData['loyaltyPointsEarned'] as num?)?.toInt() ?? 0;
+              if (ptsToRevoke > 0) {
+                await _adjustUserLoyaltyPoints(targetUserId, -ptsToRevoke);
+              }
+              statusUpdatePayload['loyaltyPointsAwarded'] = false;
+              statusUpdatePayload['loyaltyPointsEarned'] = 0;
+            }
+            // Refund redeemed loyalty points if the order is cancelled/returned
+            if (orderData['loyaltyPointsDeducted'] == true &&
+                orderData['loyaltyPointsRefunded'] != true) {
+              final redeemedPts =
+                  (orderData['pointsRedeemed'] as num?)?.toInt() ??
+                  (orderData['extraFields']?['pointsRedeemed'] as num?)?.toInt() ??
+                  0;
+              if (redeemedPts > 0) {
+                await _adjustUserLoyaltyPoints(targetUserId, redeemedPts);
+                statusUpdatePayload['loyaltyPointsRefunded'] = true;
+              }
+            }
+          }
+        }
+
+        await matchedDoc.reference.update(statusUpdatePayload);
       } else {
         debugPrint(
           '⚠️ Warning: Order $orderId was not found in Firestore to update',
@@ -411,6 +460,96 @@ class OrderRemoteDataSourceImpl implements OrderRemoteDataSource {
               debugPrint('StockMovement return log note: $e');
             }
           }
+        } else if (!restockInventory && itemsToReturn.isNotEmpty) {
+          // Log damaged / non-restocked returns as loss audit in StockMovements
+          for (final item in itemsToReturn) {
+            try {
+              final prodId = item['productId']?.toString() ?? '';
+              final title = item['title']?.toString() ?? 'Item';
+              final qty = (item['quantity'] as num?)?.toInt() ?? 1;
+              final sku = item['sku']?.toString() ?? '';
+              final rawSelVar = item['selectedVariation'];
+              final Map<String, String> selectedVar = rawSelVar is Map
+                  ? rawSelVar.map(
+                      (k, v) => MapEntry(k.toString(), (v ?? '').toString()),
+                    )
+                  : <String, String>{};
+              final unitPrice = (item['price'] as num?)?.toDouble() ?? 0.0;
+
+              try {
+                await FirebaseService.stockMovementsCollection.add({
+                  'productId': prodId,
+                  'productTitle': title,
+                  'variationSku': sku,
+                  'variationAttributes': selectedVar,
+                  'type': 'damaged_return',
+                  'quantity': qty,
+                  'previousStock': 0,
+                  'newStock': 0,
+                  'costPricePerUnit': unitPrice,
+                  'totalCost': unitPrice * qty,
+                  'invoiceNumber': cleanId,
+                  'notes': 'مرتجع تالف (غير صالح للبيع) طلبية #$cleanId - $reason',
+                  'performedBy': performedBy ?? 'Admin',
+                  'syncedToDamagedStock': true,
+                  'createdAt': nowIso,
+                });
+              } catch (e) {
+                debugPrint('StockMovement damaged_return log note: $e');
+              }
+
+              // Also add to 'damaged_stock' collection so it appears in Damaged Stock screen
+              // with one-click Restore to Stock support if it turns out not to be damaged.
+              try {
+                final unitPrice = (item['price'] as num?)?.toDouble() ?? 0.0;
+                double actualCostPrice = unitPrice;
+                String prodCategory = '';
+                if (prodId.isNotEmpty) {
+                  try {
+                    final pSnap = await _firestore.collection('Products').doc(prodId).get();
+                    if (pSnap.exists && pSnap.data() != null) {
+                      final pData = pSnap.data()!;
+                      prodCategory = (pData['categoryId'] ?? '').toString();
+                      final baseCost = (pData['costPrice'] as num?)?.toDouble() ?? 0.0;
+                      if (baseCost > 0) actualCostPrice = baseCost;
+                      final pVars = pData['productVariations'];
+                      if (pVars is List && sku.isNotEmpty) {
+                        for (final pv in pVars) {
+                          if (pv is Map && pv['sku']?.toString() == sku) {
+                            final vCost = (pv['costPrice'] as num?)?.toDouble() ?? 0.0;
+                            if (vCost > 0) actualCostPrice = vCost;
+                            break;
+                          }
+                        }
+                      }
+                    }
+                  } catch (_) {}
+                }
+                final dmgDoc = FirebaseService.damagedStockCollection.doc();
+                await dmgDoc.set({
+                  'id': dmgDoc.id,
+                  'productId': prodId,
+                  'productTitle': title,
+                  'productCategory': prodCategory,
+                  'variationSku': sku,
+                  'variationAttributes': selectedVar,
+                  'quantity': qty,
+                  'costPrice': actualCostPrice,
+                  'sellingPrice': unitPrice,
+                  'totalLoss': actualCostPrice * qty,
+                  'reason': 'customer_return_damaged',
+                  'notes': 'مرتجع تالف طلبية #$cleanId - $reason',
+                  'recordedBy': performedBy ?? 'Admin',
+                  'createdAt': Timestamp.now(),
+                  'images': <String>[],
+                });
+              } catch (e) {
+                debugPrint('DamagedStock damaged_return write error: $e');
+              }
+            } catch (e) {
+              debugPrint('Damaged return item error: $e');
+            }
+          }
         }
 
         // 3. Update order document with return history and optional status change
@@ -423,6 +562,52 @@ class OrderRemoteDataSourceImpl implements OrderRemoteDataSource {
 
         if (isFullReturn) {
           updatePayload['status'] = 'returned';
+        } else {
+          updatePayload['status'] = 'partially_returned';
+        }
+
+        // Refund redeemed points on full return if they were deducted at checkout
+        if (isFullReturn &&
+            orderData['loyaltyPointsDeducted'] == true &&
+            orderData['loyaltyPointsRefunded'] != true &&
+            targetUserId != null &&
+            targetUserId.isNotEmpty &&
+            targetUserId != 'guest') {
+          final redeemedPts =
+              (orderData['pointsRedeemed'] as num?)?.toInt() ??
+              (orderData['extraFields']?['pointsRedeemed'] as num?)?.toInt() ??
+              0;
+          if (redeemedPts > 0) {
+            await _adjustUserLoyaltyPoints(targetUserId, redeemedPts);
+            updatePayload['loyaltyPointsRefunded'] = true;
+          }
+        }
+
+        // Revoke awarded loyalty points on return if they were previously awarded
+        if (orderData['loyaltyPointsAwarded'] == true &&
+            targetUserId != null &&
+            targetUserId.isNotEmpty &&
+            targetUserId != 'guest') {
+          final alreadyEarned =
+              (orderData['loyaltyPointsEarned'] as num?)?.toInt() ?? 0;
+          if (alreadyEarned > 0) {
+            final int ptsToRevoke = isFullReturn
+                ? alreadyEarned
+                : LoyaltyService.calculateEarnedPoints(refundAmount)
+                    .clamp(0, alreadyEarned);
+            if (ptsToRevoke > 0) {
+              await _adjustUserLoyaltyPoints(targetUserId, -ptsToRevoke);
+              final remainingPts =
+                  (alreadyEarned - ptsToRevoke).clamp(0, alreadyEarned);
+              updatePayload['loyaltyPointsEarned'] = remainingPts;
+              if (isFullReturn || remainingPts == 0) {
+                updatePayload['loyaltyPointsAwarded'] = false;
+              }
+            } else if (isFullReturn) {
+              updatePayload['loyaltyPointsAwarded'] = false;
+              updatePayload['loyaltyPointsEarned'] = 0;
+            }
+          }
         }
 
         await matchedDoc.reference.update(updatePayload);
@@ -440,6 +625,23 @@ class OrderRemoteDataSourceImpl implements OrderRemoteDataSource {
     } catch (e) {
       debugPrint('Process Order Return Error: $e');
       rethrow;
+    }
+  }
+
+  /// Safely adjusts a customer's loyaltyPoints balance (clamped at >= 0).
+  Future<void> _adjustUserLoyaltyPoints(String userId, int delta) async {
+    if (delta == 0 || userId.isEmpty || userId == 'guest') return;
+    try {
+      final userRef = _firestore.collection('Users').doc(userId);
+      await _firestore.runTransaction((tx) async {
+        final snap = await tx.get(userRef);
+        final current =
+            (snap.data()?['loyaltyPoints'] as num?)?.toInt() ?? 0;
+        final next = (current + delta).clamp(0, 9999999);
+        tx.set(userRef, {'loyaltyPoints': next}, SetOptions(merge: true));
+      });
+    } catch (e) {
+      debugPrint('Loyalty points adjustment note: $e');
     }
   }
 }

@@ -6,6 +6,7 @@ import '../models/product_model.dart';
 
 abstract class ProductRepository {
   Future<List<ProductModel>> getProducts();
+  Stream<List<ProductModel>> getProductsStream();
   Future<void> addProduct(ProductModel product);
   Future<void> updateProduct(ProductModel product);
   Future<void> deleteProduct(String productId);
@@ -27,6 +28,10 @@ class ProductRepositoryImpl implements ProductRepository {
 
   @override
   Future<List<ProductModel>> getProducts() => remoteDataSource.getProducts();
+
+  @override
+  Stream<List<ProductModel>> getProductsStream() =>
+      remoteDataSource.getProductsStream();
 
   @override
   Future<void> addProduct(ProductModel product) async {

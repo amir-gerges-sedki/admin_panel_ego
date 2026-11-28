@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/di/injection_container.dart';
+import '../../../../core/services/firebase_service.dart';
 import '../../../products/data/models/product_model.dart';
 import '../../data/models/damaged_stock_model.dart';
 import '../../data/repositories/damaged_stock_repository.dart';
@@ -20,6 +22,7 @@ class DamagedStockCubit extends Cubit<DamagedStockState> {
 
   void loadDamagedStock() {
     emit(const DamagedStockLoading());
+    _syncUnsyncedDamagedReturns();
     _damagedSubscription?.cancel();
     _damagedSubscription = damagedStockRepository.watchDamagedStock().listen(
       (damagedList) {
@@ -46,6 +49,50 @@ class DamagedStockCubit extends Cubit<DamagedStockState> {
         emit(DamagedStockError(error.toString()));
       },
     );
+  }
+
+  Future<void> _syncUnsyncedDamagedReturns() async {
+    try {
+      final snap = await FirebaseService.stockMovementsCollection
+          .where('type', isEqualTo: 'damaged_return')
+          .get();
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        if (data['syncedToDamagedStock'] == true) continue;
+
+        final qty = (data['quantity'] as num?)?.toInt() ?? 1;
+        final cost = (data['costPricePerUnit'] as num?)?.toDouble() ?? 0.0;
+        final rawAttrs = data['variationAttributes'];
+        final Map<String, String> attrs = rawAttrs is Map
+            ? rawAttrs.map((k, v) => MapEntry(k.toString(), (v ?? '').toString()))
+            : <String, String>{};
+        final createdAt = DateTime.tryParse(data['createdAt']?.toString() ?? '') ??
+            DateTime.now();
+
+        final dmgDoc = FirebaseService.damagedStockCollection.doc();
+        await dmgDoc.set({
+          'id': dmgDoc.id,
+          'productId': data['productId']?.toString() ?? '',
+          'productTitle': data['productTitle']?.toString() ?? 'Item',
+          'productCategory': '',
+          'variationSku': data['variationSku']?.toString() ?? '',
+          'variationAttributes': attrs,
+          'quantity': qty,
+          'costPrice': cost,
+          'sellingPrice': cost,
+          'totalLoss': cost * qty,
+          'reason': 'customer_return_damaged',
+          'notes': data['notes']?.toString() ?? '',
+          'recordedBy': data['performedBy']?.toString() ?? 'Admin',
+          'createdAt': Timestamp.fromDate(createdAt),
+          'images': <String>[],
+        });
+
+        await doc.reference.update({'syncedToDamagedStock': true});
+      }
+    } catch (e) {
+      debugPrint('Damaged return backfill note: $e');
+    }
   }
 
   void filterDamagedStock({

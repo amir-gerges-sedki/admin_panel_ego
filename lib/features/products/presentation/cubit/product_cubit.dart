@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/algorithms/search_indexer.dart';
 import '../../data/models/product_model.dart';
@@ -10,6 +11,7 @@ export 'product_state.dart';
 class ProductCubit extends Cubit<ProductState> {
   final ProductRepository productRepository;
   final SearchIndexer<ProductModel> _searchIndexer;
+  StreamSubscription<List<ProductModel>>? _productsSubscription;
 
   ProductCubit(this.productRepository)
       : _searchIndexer = SearchIndexer<ProductModel>(
@@ -39,9 +41,41 @@ class ProductCubit extends Cubit<ProductState> {
       GlobalDeviceSpecsPool.harvestFromProducts(products);
       GlobalDisposableSpecsPool.harvestFromProducts(products);
       emit(ProductLoaded(products: products, filteredProducts: products));
+      _subscribeToProductsStream();
     } catch (e) {
       emit(ProductError(e.toString()));
     }
+  }
+
+  void _subscribeToProductsStream() {
+    _productsSubscription?.cancel();
+    _productsSubscription = productRepository.getProductsStream().listen(
+      (products) {
+        _searchIndexer.indexAll(products);
+        if (state is ProductLoaded) {
+          final currentState = state as ProductLoaded;
+          final filtered = _filterList(
+            source: products,
+            query: currentState.searchQuery,
+            categoryId: currentState.selectedCategory,
+            brandName: currentState.selectedBrand,
+          );
+          emit(currentState.copyWith(
+            products: products,
+            filteredProducts: filtered,
+          ));
+        } else {
+          emit(ProductLoaded(products: products, filteredProducts: products));
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  @override
+  Future<void> close() {
+    _productsSubscription?.cancel();
+    return super.close();
   }
 
   List<ProductModel> _filterList({
