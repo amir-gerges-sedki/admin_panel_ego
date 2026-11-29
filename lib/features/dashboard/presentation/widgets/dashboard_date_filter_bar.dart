@@ -5,6 +5,8 @@ import '../../../../core/constant/app_colors.dart';
 import '../../../../core/constant/app_sizes.dart';
 import '../../../../core/helper/helper_fun.dart';
 import '../../../../core/localization/app_localizations.dart';
+import '../../../settings/data/models/store_branch_model.dart';
+import '../../../settings/presentation/cubit/settings_cubit.dart';
 import '../../data/models/dashboard_analytics_model.dart';
 import '../cubit/dashboard_cubit.dart';
 
@@ -124,6 +126,76 @@ class DashboardDateFilterBar extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         alignment: WrapAlignment.spaceBetween,
         children: [
+          // 0. Branch Selector Dropdown
+          BlocBuilder<SettingsCubit, SettingsState>(
+            builder: (context, settingsState) {
+              final List<StoreBranchModel> branches = settingsState is SettingsLoaded
+                  ? settingsState.settings.branches
+                  : const [];
+              final validBranchIds = {'all', ...branches.map((b) => b.id)};
+              final currentBranch = validBranchIds.contains(analytics.selectedBranchId)
+                  ? analytics.selectedBranchId
+                  : 'all';
+
+              return Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: currentBranch != 'all'
+                      ? const Color(0xFF06B6D4).withValues(alpha: 0.12)
+                      : (isDark ? AppColor.darkSubCard : AppColor.lightSubCard),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: currentBranch != 'all'
+                        ? const Color(0xFF06B6D4)
+                        : (isDark ? AppColor.darkBorder : AppColor.lightBorder),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.storefront_rounded,
+                      size: 16,
+                      color: currentBranch != 'all'
+                          ? const Color(0xFF06B6D4)
+                          : (isDark ? AppColor.textSecondaryDark : AppColor.textSecondaryLight),
+                    ),
+                    const SizedBox(width: 6),
+                    DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: currentBranch,
+                        isDense: true,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: currentBranch != 'all'
+                              ? const Color(0xFF06B6D4)
+                              : (isDark ? Colors.white : AppColor.textPrimaryLight),
+                        ),
+                        dropdownColor: isDark ? AppColor.darkCard : AppColor.lightCard,
+                        items: [
+                          const DropdownMenuItem(
+                            value: 'all',
+                            child: Text('جميع الفروع / المخازن'),
+                          ),
+                          ...branches.map((b) => DropdownMenuItem(
+                                value: b.id,
+                                child: Text(b.name),
+                              )),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) {
+                            context.read<DashboardCubit>().changeBranch(val);
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
           // 1. Label and Active Period Status
           Row(
             mainAxisSize: MainAxisSize.min,

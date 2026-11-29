@@ -11,6 +11,7 @@ import '../../../features/inventory_transfers/presentation/cubit/stock_transfer_
 import '../../../features/inventory_transfers/data/models/stock_transfer_model.dart';
 import '../../../features/roles/domain/models/admin_role.dart';
 import '../../../features/roles/presentation/cubit/auth_role_cubit.dart';
+import '../../../features/settings/presentation/cubit/settings_cubit.dart';
 
 /// Single App definition for Apps Launcher Hub
 class AppLauncherDef {
@@ -291,6 +292,14 @@ class _AppsLauncherDialogState extends State<AppsLauncherDialog> {
     final isDark = HelperFun.isDarkMode(context);
     final isDesktop = ResponsiveHelper.isDesktop(context);
     final size = MediaQuery.sizeOf(context);
+    bool isOnlineStoreEnabled = true;
+    try {
+      final settingsState = context.watch<SettingsCubit>().state;
+      if (settingsState is SettingsLoaded) {
+        isOnlineStoreEnabled = settingsState.settings.isOnlineStoreEnabled;
+      }
+    } catch (_) {}
+    const Set<int> ecommerceOnlyIndices = {3, 4, 13, 14, 15, 16};
 
     return BlocBuilder<AuthRoleCubit, AuthRoleState>(
       builder: (context, authState) {
@@ -313,8 +322,12 @@ class _AppsLauncherDialogState extends State<AppsLauncherDialog> {
                         t.status == StockTransferStatus.inTransit)
                     .length;
 
-                // Filter apps by category and search query
+                // Filter apps by online store mode, category and search query
                 final filteredApps = AppsLauncherCatalog.apps.where((app) {
+                  if (!isOnlineStoreEnabled &&
+                      ecommerceOnlyIndices.contains(app.index)) {
+                    return false;
+                  }
                   // Category match
                   if (_selectedCategory != 'app_cat_all' &&
                       app.categoryKey != _selectedCategory) {

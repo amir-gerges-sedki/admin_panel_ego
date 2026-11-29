@@ -20,6 +20,7 @@ import '../widgets/stock_movements_dialog.dart';
 import '../../../settings/data/models/store_branch_model.dart';
 import '../../../settings/presentation/cubit/settings_cubit.dart';
 import '../../../suppliers/presentation/widgets/smart_inbound_invoice_dialog.dart';
+import '../../../dashboard/utils/dashboard_report_exporter.dart';
 
 class ProductsScreen extends StatefulWidget {
   const ProductsScreen({super.key});
@@ -29,6 +30,8 @@ class ProductsScreen extends StatefulWidget {
 }
 
 class _ProductsScreenState extends State<ProductsScreen> {
+  bool _onlyLowStock = false;
+
   @override
   Widget build(BuildContext context) {
     final isDark = HelperFun.isDarkMode(context);
@@ -40,7 +43,29 @@ class _ProductsScreenState extends State<ProductsScreen> {
         }
 
         if (state is ProductLoaded) {
-          final products = state.filteredProducts;
+          final settingsState = context.watch<SettingsCubit>().state;
+          final List<StoreBranchModel> activeBranches =
+              settingsState is SettingsLoaded ? settingsState.settings.branches : const [];
+          final List<String> activeBranchIds =
+              activeBranches.map((b) => b.id).toList();
+          final int globalThreshold =
+              settingsState is SettingsLoaded ? settingsState.settings.lowStockThreshold : 10;
+          final bool isOnlineStoreEnabled =
+              settingsState is SettingsLoaded ? settingsState.settings.isOnlineStoreEnabled : true;
+
+          int effectiveStockFor(ProductModel p) {
+            if (state.selectedBranchId == 'all') {
+              return p.getStockForActiveBranches(activeBranchIds);
+            }
+            return p.getStockForBranch(state.selectedBranchId);
+          }
+
+          final products = _onlyLowStock
+              ? state.filteredProducts.where((p) {
+                  final thresh = p.lowStockThreshold ?? globalThreshold;
+                  return effectiveStockFor(p) <= thresh;
+                }).toList()
+              : state.filteredProducts;
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(AppSizes.lg),
@@ -196,6 +221,64 @@ class _ProductsScreenState extends State<ProductsScreen> {
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  FilterChip(
+                    selected: _onlyLowStock,
+                    onSelected: (val) => setState(() => _onlyLowStock = val),
+                    avatar: Icon(
+                      Icons.warning_amber_rounded,
+                      size: 15,
+                      color: _onlyLowStock ? Colors.white : const Color(0xFFF59E0B),
+                    ),
+                    label: Text(
+                      'نواقص المخزون',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: _onlyLowStock ? Colors.white : null,
+                      ),
+                    ),
+                    selectedColor: const Color(0xFFF59E0B),
+                    showCheckmark: false,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final lowStockList = state.filteredProducts.where((p) {
+                        final thresh = p.lowStockThreshold ?? globalThreshold;
+                        return effectiveStockFor(p) <= thresh;
+                      }).toList();
+                      if (lowStockList.isEmpty) {
+                        HelperFun.showNotificationAlert(
+                          title: 'نواقص المخزون',
+                          message: 'لا توجد منتجات ناقصة حالياً!',
+                          context: context,
+                        );
+                        return;
+                      }
+                      final csv = DashboardReportExporter.generateLowStockPurchaseCsv(
+                        lowStockProducts: lowStockList,
+                        defaultThreshold: globalThreshold,
+                        branchLabel: state.selectedBranchId,
+                      );
+                      await DashboardReportExporter.downloadReport(
+                        fileNamePrefix: 'low_stock_purchase_list',
+                        csvContent: csv,
+                      );
+                      if (context.mounted) {
+                        HelperFun.successSnackbar(
+                          'تم التصدير',
+                          'تم تصدير قائمة النواقص (${lowStockList.length} منتج) بنجاح',
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.download_rounded, size: 15),
+                    label: const Text('تصدير النواقص'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                      minimumSize: const Size(0, 36),
+                      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
                   OutlinedButton.icon(
                     onPressed: () => PhysicalStocktakeDialog.show(context),
                     icon: const Icon(Icons.fact_check_rounded, size: 15),
@@ -319,7 +402,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                                 style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Color(0xFFF59E0B)),
                                               ),
                                             ),
-                                          if (!p.isOnline)
+                                          if (isOnlineStoreEnabled && !p.isOnline)
                                             Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                               decoration: BoxDecoration(
@@ -502,23 +585,50 @@ class _ProductsScreenState extends State<ProductsScreen> {
                         ),
                         // Stock
                         DataCell(
-                          InkWell(
-                            onTap: () => BranchStockMatrixDialog.show(context, p),
-                            borderRadius: BorderRadius.circular(6),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                StatusChip.fromStock(p.getStockForBranch(state.selectedBranchId)),
-                                if (state.selectedBranchId != 'all') ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'branch_stock_label'.tr,
-                                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF06B6D4)),
+                          Builder(
+                            builder: (cellCtx) {
+                              final displayedStock = effectiveStockFor(p);
+                              final orphanedTotal = state.selectedBranchId == 'all'
+                                  ? p.getOrphanedBranchStock(activeBranchIds).values.fold<int>(0, (s, v) => s + v)
+                                  : 0;
+                              return Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  InkWell(
+                                    onTap: () => BranchStockMatrixDialog.show(context, p),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        StatusChip.fromStock(displayedStock),
+                                        if (state.selectedBranchId != 'all') ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'branch_stock_label'.tr,
+                                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF06B6D4)),
+                                          ),
+                                        ] else if (orphanedTotal > 0) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'غير موزّع: $orphanedTotal',
+                                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFFF59E0B)),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  IconButton(
+                                    tooltip: 'إضافة كمية سريعة',
+                                    icon: const Icon(Icons.add_circle_outline_rounded, size: 17, color: Color(0xFF10B981)),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                    onPressed: () => QuickRestockDialog.show(context, product: p),
                                   ),
                                 ],
-                              ],
-                            ),
+                              );
+                            },
                           ),
                         ),
                         // Variations Count
@@ -597,31 +707,33 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                 itemBuilder: (context) {
                                   final isArabic = Localizations.localeOf(context).languageCode == 'ar';
                                   return [
-                                    PopupMenuItem(
-                                      value: 'toggle_online',
-                                      height: 36,
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            p.isOnline ? Icons.visibility_off_rounded : Icons.visibility_rounded,
-                                            size: 16,
-                                            color: p.isOnline ? const Color(0xFFF59E0B) : const Color(0xFF10B981),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            p.isOnline
-                                                ? (isArabic ? 'إطفاء المنتج أونلاين (كاشير فقط)' : 'Disable Online (POS Only)')
-                                                : (isArabic ? 'تفعيل المنتج أونلاين' : 'Enable Online Store'),
-                                            style: TextStyle(
-                                              fontSize: 12.5,
+                                    if (isOnlineStoreEnabled) ...[
+                                      PopupMenuItem(
+                                        value: 'toggle_online',
+                                        height: 36,
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              p.isOnline ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                                              size: 16,
                                               color: p.isOnline ? const Color(0xFFF59E0B) : const Color(0xFF10B981),
-                                              fontWeight: FontWeight.w600,
                                             ),
-                                          ),
-                                        ],
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              p.isOnline
+                                                  ? (isArabic ? 'إطفاء المنتج أونلاين (كاشير فقط)' : 'Disable Online (POS Only)')
+                                                  : (isArabic ? 'تفعيل المنتج أونلاين' : 'Enable Online Store'),
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                color: p.isOnline ? const Color(0xFFF59E0B) : const Color(0xFF10B981),
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    const PopupMenuDivider(height: 6),
+                                      const PopupMenuDivider(height: 6),
+                                    ],
                                     PopupMenuItem(
                                       value: 'inbound_stock',
                                       height: 36,

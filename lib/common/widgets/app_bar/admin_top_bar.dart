@@ -588,8 +588,9 @@ class _AdminTopBarState extends State<AdminTopBar> {
                 const SizedBox(width: AppSizes.sm),
               ],
 
-              // Notifications Bell
-              BlocBuilder<OrderCubit, OrderState>(
+              // Notifications Bell (Online Orders — hidden when Online Store is OFF)
+              if (widget.onWorkspaceModeChanged != null)
+                BlocBuilder<OrderCubit, OrderState>(
                 builder: (context, orderState) {
                   int pendingCount = 0;
                   if (orderState is OrderLoaded) {

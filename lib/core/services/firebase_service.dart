@@ -19,6 +19,12 @@ class FirebaseService {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
       );
+      try {
+        FirebaseFirestore.instance.settings = const Settings(
+          persistenceEnabled: true,
+          cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+        );
+      } catch (_) {}
       isInitialized = true;
       isLiveFirebase = true;
       debugPrint('🔥 Firebase successfully initialized for EGO Admin Panel');

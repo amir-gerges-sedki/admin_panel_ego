@@ -21,6 +21,7 @@ class StoreSettingsModel extends Equatable {
   final double cessationDiscountPercent;
   final double defaultCigarettePackPrice;
   final double defaultSalesCommissionRate;
+  final bool isOnlineStoreEnabled;
   final List<StoreBranchModel> branches;
   final List<GovernorateDeliveryModel> governorates;
 
@@ -43,6 +44,7 @@ class StoreSettingsModel extends Equatable {
     this.cessationDiscountPercent = 10.0,
     this.defaultCigarettePackPrice = 90.0,
     this.defaultSalesCommissionRate = 2.5,
+    this.isOnlineStoreEnabled = true,
     List<StoreBranchModel>? branches,
     List<GovernorateDeliveryModel>? governorates,
   })  : branches = branches ?? const [],
@@ -67,6 +69,7 @@ class StoreSettingsModel extends Equatable {
     double? cessationDiscountPercent,
     double? defaultCigarettePackPrice,
     double? defaultSalesCommissionRate,
+    bool? isOnlineStoreEnabled,
     List<StoreBranchModel>? branches,
     List<GovernorateDeliveryModel>? governorates,
   }) {
@@ -98,6 +101,8 @@ class StoreSettingsModel extends Equatable {
           defaultCigarettePackPrice ?? this.defaultCigarettePackPrice,
       defaultSalesCommissionRate:
           defaultSalesCommissionRate ?? this.defaultSalesCommissionRate,
+      isOnlineStoreEnabled:
+          isOnlineStoreEnabled ?? this.isOnlineStoreEnabled,
       branches: branches ?? this.branches,
       governorates: governorates ?? this.governorates,
     );
@@ -180,6 +185,9 @@ class StoreSettingsModel extends Equatable {
       defaultSalesCommissionRate: (json['defaultSalesCommissionRate'] as num?)?.toDouble() ??
           (json['staffSalesCommissionRate'] as num?)?.toDouble() ??
           2.5,
+      isOnlineStoreEnabled: json['isOnlineStoreEnabled'] is bool
+          ? json['isOnlineStoreEnabled'] as bool
+          : (json['isOnlineStoreEnabled']?.toString().toLowerCase() != 'false'),
       branches: parsedBranches,
       governorates: parsedGovs,
     );
@@ -204,6 +212,7 @@ class StoreSettingsModel extends Equatable {
         'cessationDiscountPercent': cessationDiscountPercent,
         'defaultCigarettePackPrice': defaultCigarettePackPrice,
         'defaultSalesCommissionRate': defaultSalesCommissionRate,
+        'isOnlineStoreEnabled': isOnlineStoreEnabled,
         'branches': branches.map((b) => b.toJson()).toList(),
         'governorates': governorates.map((g) => g.toJson()).toList(),
       };
@@ -228,6 +237,7 @@ class StoreSettingsModel extends Equatable {
         cessationDiscountPercent,
         defaultCigarettePackPrice,
         defaultSalesCommissionRate,
+        isOnlineStoreEnabled,
         branches,
         governorates,
       ];

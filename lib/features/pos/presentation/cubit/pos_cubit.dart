@@ -9,6 +9,7 @@ import '../../../employees/data/models/employee_model.dart';
 import '../../../employees/data/repositories/employees_repository.dart';
 import 'package:admin_panel_ego/features/customers/domain/services/loyalty_service.dart';
 import '../../../products/data/models/product_model.dart';
+import '../../../products/presentation/cubit/product_cubit.dart';
 import '../../data/models/pos_cart_item_model.dart';
 import '../../data/models/pos_sale_model.dart';
 import '../../data/repositories/pos_repository.dart';
@@ -41,17 +42,34 @@ class PosCubit extends Cubit<PosState> {
 
   /// Initializes real-time product synchronization and available staff
   Future<void> init() async {
-    // 1. Immediate fetch from repository to populate catalog instantly
+    // 1. Reuse ProductCubit in-memory cache if available (saves Firestore reads)
+    bool loadedFromCache = false;
     try {
-      final initialProducts = await _repository.getProducts();
-      if (initialProducts.isNotEmpty) {
-        final filtered = _applyFilters(initialProducts, state.searchQuery, state.selectedCategory);
-        emit(state.copyWith(
-          allProducts: initialProducts,
-          filteredProducts: filtered,
-        ));
+      if (sl.isRegistered<ProductCubit>()) {
+        final pState = sl<ProductCubit>().state;
+        if (pState is ProductLoaded && pState.products.isNotEmpty) {
+          final filtered = _applyFilters(pState.products, state.searchQuery, state.selectedCategory);
+          emit(state.copyWith(
+            allProducts: pState.products,
+            filteredProducts: filtered,
+          ));
+          loadedFromCache = true;
+        }
       }
     } catch (_) {}
+
+    if (!loadedFromCache) {
+      try {
+        final initialProducts = await _repository.getProducts();
+        if (initialProducts.isNotEmpty) {
+          final filtered = _applyFilters(initialProducts, state.searchQuery, state.selectedCategory);
+          emit(state.copyWith(
+            allProducts: initialProducts,
+            filteredProducts: filtered,
+          ));
+        }
+      } catch (_) {}
+    }
 
     // 2. Real-time stream subscription for products
     _productsSubscription?.cancel();

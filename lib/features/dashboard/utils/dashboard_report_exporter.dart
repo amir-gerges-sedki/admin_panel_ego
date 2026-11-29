@@ -195,5 +195,35 @@ class DashboardReportExporter {
       mimeType: 'text/csv;charset=utf-8',
     );
   }
+
+  /// Generates a focused Low-Stock Purchase Request CSV for suppliers
+  static String generateLowStockPurchaseCsv({
+    required List<ProductModel> lowStockProducts,
+    int defaultThreshold = 10,
+    String branchLabel = 'All Branches',
+  }) {
+    final buffer = StringBuffer();
+    buffer.writeln('=== EGO STORE - LOW STOCK PURCHASE REQUEST ===');
+    buffer.writeln('Generated At,${_formatDate(DateTime.now())}');
+    buffer.writeln('Scope,$branchLabel');
+    buffer.writeln('Items Needing Restock,${lowStockProducts.length}');
+    buffer.writeln('');
+    buffer.writeln('Product ID,Title,Brand,Current Stock,Threshold,Suggested Order Qty,Cost Price (EGP)');
+
+    for (final p in lowStockProducts) {
+      final thresh = p.lowStockThreshold ?? defaultThreshold;
+      final suggestedQty = (thresh * 2 - p.stock).clamp(1, 9999);
+      buffer.writeln([
+        _escape(p.id),
+        _escape(p.displayTitle),
+        _escape(p.brand.name),
+        _escape(p.stock),
+        _escape(thresh),
+        _escape(suggestedQty),
+        _escape(p.costPrice.toStringAsFixed(2)),
+      ].join(','));
+    }
+    return buffer.toString();
+  }
 }
 

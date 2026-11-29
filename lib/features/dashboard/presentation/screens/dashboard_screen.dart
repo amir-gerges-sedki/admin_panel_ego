@@ -7,7 +7,9 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../orders/data/models/order_model.dart';
 import '../../../orders/presentation/cubit/order_cubit.dart';
 import '../../../orders/presentation/widgets/order_details_drawer.dart';
+import '../../../settings/presentation/cubit/settings_cubit.dart';
 import '../cubit/dashboard_cubit.dart';
+import '../widgets/branch_comparison_card.dart';
 import '../widgets/brand_share_donut_chart.dart';
 import '../widgets/damaged_goods_summary_card.dart';
 import '../widgets/dashboard_attention_banner.dart';
@@ -42,6 +44,14 @@ class DashboardScreen extends StatelessWidget {
 
         if (state is DashboardLoaded) {
           final data = state.analytics;
+          bool isOnlineStoreEnabled = true;
+          try {
+            final settingsState = context.watch<SettingsCubit>().state;
+            if (settingsState is SettingsLoaded) {
+              isOnlineStoreEnabled = settingsState.settings.isOnlineStoreEnabled;
+            }
+          } catch (_) {}
+
           return BlocBuilder<OrderCubit, OrderState>(
             builder: (context, orderState) {
               final List<OrderModel> orders =
@@ -70,7 +80,7 @@ class DashboardScreen extends StatelessWidget {
                     // 2. Attention Banner (inline, minimal)
                     DashboardAttentionBanner(
                       analytics: data,
-                      pendingOrdersCount: pendingOrdersCount,
+                      pendingOrdersCount: isOnlineStoreEnabled ? pendingOrdersCount : 0,
                       onNavigateTab: onNavigateTab,
                     ),
                     const SizedBox(height: AppSizes.md),
@@ -92,9 +102,16 @@ class DashboardScreen extends StatelessWidget {
                       iconColor: const Color(0xFF10B981),
                       child: Column(
                         children: [
-                          SalesChannelProfitCard(analytics: data),
+                          SalesChannelProfitCard(
+                            analytics: data,
+                            isOnlineStoreEnabled: isOnlineStoreEnabled,
+                          ),
                           const SizedBox(height: AppSizes.md),
                           DashboardKpiGrid(analytics: data, isDesktop: isDesktop),
+                          if (data.branchBreakdown.isNotEmpty) ...[
+                            const SizedBox(height: AppSizes.md),
+                            BranchComparisonCard(analytics: data),
+                          ],
                         ],
                       ),
                     ),
@@ -195,53 +212,68 @@ class DashboardScreen extends StatelessWidget {
 
                     // 9. Operations Section (Low Stock & Live Orders)
                     DashboardSection(
-                      title: 'live_orders_feed_title'.tr,
-                      icon: Icons.dynamic_feed_rounded,
-                      iconColor: const Color(0xFF8B5CF6),
-                      child: isDesktop
-                          ? Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Expanded(
-                                  flex: 5,
-                                  child: LowStockAlertCard(),
-                                ),
-                                const SizedBox(width: AppSizes.md),
-                                Expanded(
-                                  flex: 5,
-                                  child: LiveOrdersStreamWidget(
-                                    recentOrders: orders,
-                                    onOrderTapped: (order) {
-                                      OrderDetailsDrawer.show(
-                                        context,
-                                        order,
-                                        onStatusChanged: (newStatus) {
-                                          context.read<OrderCubit>().updateStatus(order.id, newStatus);
+                      title: isOnlineStoreEnabled
+                          ? 'live_orders_feed_title'.tr
+                          : 'kpi_low_stock_alerts'.tr,
+                      icon: isOnlineStoreEnabled
+                          ? Icons.dynamic_feed_rounded
+                          : Icons.warning_amber_rounded,
+                      iconColor: isOnlineStoreEnabled
+                          ? const Color(0xFF8B5CF6)
+                          : AppColor.warning,
+                      child: !isOnlineStoreEnabled
+                          ? const LowStockAlertCard()
+                          : (isDesktop
+                                ? Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Expanded(
+                                        flex: 5,
+                                        child: LowStockAlertCard(),
+                                      ),
+                                      const SizedBox(width: AppSizes.md),
+                                      Expanded(
+                                        flex: 5,
+                                        child: LiveOrdersStreamWidget(
+                                          recentOrders: orders,
+                                          onOrderTapped: (order) {
+                                            OrderDetailsDrawer.show(
+                                              context,
+                                              order,
+                                              onStatusChanged: (newStatus) {
+                                                context
+                                                    .read<OrderCubit>()
+                                                    .updateStatus(
+                                                        order.id, newStatus);
+                                              },
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : Column(
+                                    children: [
+                                      const LowStockAlertCard(),
+                                      const SizedBox(height: AppSizes.md),
+                                      LiveOrdersStreamWidget(
+                                        recentOrders: orders,
+                                        onOrderTapped: (order) {
+                                          OrderDetailsDrawer.show(
+                                            context,
+                                            order,
+                                            onStatusChanged: (newStatus) {
+                                              context
+                                                  .read<OrderCubit>()
+                                                  .updateStatus(
+                                                      order.id, newStatus);
+                                            },
+                                          );
                                         },
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ],
-                            )
-                          : Column(
-                              children: [
-                                const LowStockAlertCard(),
-                                const SizedBox(height: AppSizes.md),
-                                LiveOrdersStreamWidget(
-                                  recentOrders: orders,
-                                  onOrderTapped: (order) {
-                                    OrderDetailsDrawer.show(
-                                      context,
-                                      order,
-                                      onStatusChanged: (newStatus) {
-                                        context.read<OrderCubit>().updateStatus(order.id, newStatus);
-                                      },
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
+                                      ),
+                                    ],
+                                  )),
                     ),
 
                     // Bottom padding

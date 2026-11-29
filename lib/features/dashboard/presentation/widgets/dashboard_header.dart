@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/constant/app_colors.dart';
 import '../../../../core/constant/app_sizes.dart';
 import '../../../../core/helper/helper_fun.dart';
 import '../../../../core/localization/app_localizations.dart';
 
 import '../../../../common/widgets/apps_launcher/apps_launcher_dialog.dart';
+import '../cubit/dashboard_cubit.dart';
 
 class DashboardHeader extends StatelessWidget {
   final VoidCallback? onExportPressed;
@@ -33,6 +35,16 @@ class DashboardHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(width: AppSizes.sm),
+        OutlinedButton.icon(
+          onPressed: () => context.read<DashboardCubit>().refreshDashboard(),
+          icon: const Icon(Icons.sync_rounded, size: 15),
+          label: const Text('مزامنة / تحديث'),
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ),
+        const SizedBox(width: AppSizes.xs + 2),
         if (onNavigateTab != null) ...[
           FilledButton.icon(
             onPressed: () => AppsLauncherDialog.show(

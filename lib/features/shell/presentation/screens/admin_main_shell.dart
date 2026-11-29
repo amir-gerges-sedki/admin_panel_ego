@@ -40,6 +40,7 @@ import '../../../roles/domain/models/admin_role.dart';
 import '../../../roles/presentation/cubit/auth_role_cubit.dart';
 import '../../../roles/presentation/screens/roles_management_screen.dart';
 import '../../../roles/presentation/screens/staff_pin_lock_screen.dart';
+import '../../../settings/presentation/cubit/settings_cubit.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../../suppliers/presentation/cubit/supplier_cubit.dart';
 import '../../../suppliers/presentation/screens/suppliers_screen.dart';
@@ -211,6 +212,14 @@ class _AdminMainShellState extends State<AdminMainShell> {
               const RolesManagementScreen(),
             ];
 
+            final settingsState = context.watch<SettingsCubit>().state;
+            final bool onlineEnabled = settingsState is SettingsLoaded
+                ? settingsState.settings.isOnlineStoreEnabled
+                : true;
+            final AdminWorkspaceMode effectiveWorkspaceMode = !onlineEnabled
+                ? AdminWorkspaceMode.erp
+                : _workspaceMode;
+
             return BlocBuilder<OrderCubit, OrderState>(
               builder: (context, orderState) {
                 int pendingOrdersCount = 0;
@@ -252,7 +261,7 @@ class _AdminMainShellState extends State<AdminMainShell> {
                                   onToggleCollapse: () {},
                                   pendingOrdersCount: pendingOrdersCount,
                                   pendingTransfersCount: pendingTransfersCount,
-                                  workspaceMode: _workspaceMode,
+                                  workspaceMode: effectiveWorkspaceMode,
                                 ),
                               )
                             : null,
@@ -266,7 +275,7 @@ class _AdminMainShellState extends State<AdminMainShell> {
                                 onToggleCollapse: () => setState(() => _isSidebarCollapsed = !_isSidebarCollapsed),
                                 pendingOrdersCount: pendingOrdersCount,
                                 pendingTransfersCount: pendingTransfersCount,
-                                workspaceMode: _workspaceMode,
+                                workspaceMode: effectiveWorkspaceMode,
                               ),
                             Expanded(
                               child: Column(
@@ -285,8 +294,10 @@ class _AdminMainShellState extends State<AdminMainShell> {
                                       context.read<OrderCubit>().filterOrders(status: 'Pending', query: '');
                                     },
                                     onNavigateTab: (index) => setState(() => _selectedTabIndex = index),
-                                    workspaceMode: _workspaceMode,
-                                    onWorkspaceModeChanged: (mode) => setState(() => _workspaceMode = mode),
+                                    workspaceMode: effectiveWorkspaceMode,
+                                    onWorkspaceModeChanged: onlineEnabled
+                                        ? (mode) => setState(() => _workspaceMode = mode)
+                                        : null,
                                   ),
 
                                   Expanded(

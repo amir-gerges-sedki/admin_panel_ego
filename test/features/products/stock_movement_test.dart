@@ -19,6 +19,8 @@ class MockProductRepo implements ProductRepository {
   @override
   Future<List<ProductModel>> getProducts() async => [];
   @override
+  Stream<List<ProductModel>> getProductsStream() => Stream.value(const []);
+  @override
   Future<void> addProduct(ProductModel product) async {}
   @override
   Future<void> updateProduct(ProductModel product) async {
@@ -61,6 +63,8 @@ class MockDashboardRepo implements DashboardRepository {
     DashboardPeriodType periodType = DashboardPeriodType.allTime,
     DateTime? customStartDate,
     DateTime? customEndDate,
+    String branchId = 'all',
+    bool forceRefresh = false,
   }) async {
     return const DashboardAnalyticsModel.empty();
   }

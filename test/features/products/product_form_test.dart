@@ -10,6 +10,9 @@ class MockProductRepository implements ProductRepository {
   Future<List<ProductModel>> getProducts() async => storedProducts;
 
   @override
+  Stream<List<ProductModel>> getProductsStream() => Stream.value(storedProducts);
+
+  @override
   Future<void> addProduct(ProductModel product) async {
     storedProducts.add(product);
   }

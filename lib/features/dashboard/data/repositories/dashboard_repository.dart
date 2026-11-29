@@ -13,6 +13,7 @@ import '../../../orders/data/models/order_model.dart';
 import '../../../orders/data/repositories/order_repository.dart';
 import '../../../products/data/models/product_model.dart';
 import '../../../products/data/repositories/product_repository.dart';
+import '../../../settings/data/models/store_branch_model.dart';
 import '../../../settings/data/repositories/settings_repository.dart';
 import '../../../suppliers/data/models/supplier_model.dart';
 import '../../../suppliers/data/repositories/supplier_repository.dart';
@@ -25,6 +26,8 @@ abstract class DashboardRepository {
     DashboardPeriodType periodType = DashboardPeriodType.allTime,
     DateTime? customStartDate,
     DateTime? customEndDate,
+    String branchId = 'all',
+    bool forceRefresh = false,
   });
 }
 
@@ -39,6 +42,11 @@ class DashboardRepositoryImpl implements DashboardRepository {
   final SettingsRepository? settingsRepository;
   final OrderAnalyticsCalculator orderCalculator;
   final CatalogAnalyticsCalculator catalogCalculator;
+
+  // In-memory cache to avoid re-reading 10 Firestore collections on every filter/branch change
+  List<dynamic>? _cachedRawResults;
+  DateTime? _lastFetchTime;
+  static const Duration _cacheTtl = Duration(minutes: 10);
 
   DashboardRepositoryImpl({
     required this.orderRepository,
@@ -58,42 +66,56 @@ class DashboardRepositoryImpl implements DashboardRepository {
     DashboardPeriodType periodType = DashboardPeriodType.allTime,
     DateTime? customStartDate,
     DateTime? customEndDate,
+    String branchId = 'all',
+    bool forceRefresh = false,
   }) async {
     try {
-      // 1. Fetch data directly from domain repositories in parallel
-      final results = await Future.wait([
-        orderRepository.getOrders(),
-        customerRepository.getCustomers(),
-        productRepository.getProducts(),
-        if (settingsRepository != null)
-          settingsRepository!.getSettings()
-        else
-          Future.value(null),
-        if (supplierRepository != null)
-          supplierRepository!.getSuppliers()
-        else
-          Future.value(<SupplierModel>[]),
-        if (expenseRepository != null)
-          expenseRepository!.getExpenses()
-        else
-          Future.value(<ExpenseModel>[]),
-        if (damagedStockRepository != null)
-          damagedStockRepository!.getDamagedStock()
-        else
-          Future.value(<DamagedStockModel>[]),
-        if (employeesRepository != null)
-          employeesRepository!.getEmployees()
-        else
-          Future.value(<EmployeeModel>[]),
-        if (employeesRepository != null)
-          employeesRepository!.getAdvances()
-        else
-          Future.value(<SalaryAdvanceModel>[]),
-        if (employeesRepository != null)
-          employeesRepository!.getPayrollSlips()
-        else
-          Future.value(<PayrollSlipModel>[]),
-      ]);
+      final bool hasFreshCache = !forceRefresh &&
+          _cachedRawResults != null &&
+          _lastFetchTime != null &&
+          DateTime.now().difference(_lastFetchTime!) < _cacheTtl;
+
+      // 1. Fetch data directly from domain repositories in parallel (only when cache expired or forced)
+      final List<dynamic> results = hasFreshCache
+          ? _cachedRawResults!
+          : await Future.wait([
+              orderRepository.getOrders(),
+              customerRepository.getCustomers(),
+              productRepository.getProducts(),
+              if (settingsRepository != null)
+                settingsRepository!.getSettings()
+              else
+                Future.value(null),
+              if (supplierRepository != null)
+                supplierRepository!.getSuppliers()
+              else
+                Future.value(<SupplierModel>[]),
+              if (expenseRepository != null)
+                expenseRepository!.getExpenses()
+              else
+                Future.value(<ExpenseModel>[]),
+              if (damagedStockRepository != null)
+                damagedStockRepository!.getDamagedStock()
+              else
+                Future.value(<DamagedStockModel>[]),
+              if (employeesRepository != null)
+                employeesRepository!.getEmployees()
+              else
+                Future.value(<EmployeeModel>[]),
+              if (employeesRepository != null)
+                employeesRepository!.getAdvances()
+              else
+                Future.value(<SalaryAdvanceModel>[]),
+              if (employeesRepository != null)
+                employeesRepository!.getPayrollSlips()
+              else
+                Future.value(<PayrollSlipModel>[]),
+            ]);
+
+      if (!hasFreshCache) {
+        _cachedRawResults = results;
+        _lastFetchTime = DateTime.now();
+      }
 
       final orders = results[0] as List<OrderModel>;
       final customers = results[1] as List<CustomerModel>;
@@ -110,9 +132,101 @@ class DashboardRepositoryImpl implements DashboardRepository {
           ? (settings as dynamic).lowStockThreshold as int
           : 10;
 
+      // 1b. Build Per-Branch Performance Comparison across all configured branches
+      final List<StoreBranchModel> configuredBranches =
+          (settings != null && (settings as dynamic).branches is List<StoreBranchModel>)
+              ? (settings as dynamic).branches as List<StoreBranchModel>
+              : const <StoreBranchModel>[];
+      final Map<String, ({String name, bool isWarehouse})> branchMetaMap = {
+        for (final b in configuredBranches)
+          b.id: (name: b.name, isWarehouse: b.isWarehouse),
+      };
+      if (branchMetaMap.isEmpty) {
+        branchMetaMap['main_branch'] = (name: 'الفرع الرئيسي', isWarehouse: false);
+      }
+      for (final o in orders) {
+        if (o.branchId.isNotEmpty && !branchMetaMap.containsKey(o.branchId)) {
+          branchMetaMap[o.branchId] = (
+            name: o.branchName.isNotEmpty ? o.branchName : o.branchId,
+            isWarehouse: false,
+          );
+        }
+      }
+
+      final List<BranchPerformanceMetrics> branchBreakdown = [];
+      for (final entry in branchMetaMap.entries) {
+        final bId = entry.key;
+        final bOrders = orders.where((o) => o.branchId == bId).toList();
+        final bOrderMetrics = orderCalculator.calculate(
+          orders: bOrders,
+          products: products,
+          periodType: periodType,
+          customStartDate: customStartDate,
+          customEndDate: customEndDate,
+        );
+        final bExpenses = expenses.where((exp) {
+          final expBranch = (exp.branchId != null && exp.branchId!.isNotEmpty)
+              ? exp.branchId!
+              : 'main_branch';
+          if (expBranch != bId) return false;
+          final start = bOrderMetrics.filterStartDate;
+          final end = bOrderMetrics.filterEndDate;
+          if (start != null && exp.date.isBefore(start)) return false;
+          if (end != null && exp.date.isAfter(end)) return false;
+          return true;
+        }).fold<double>(0.0, (acc, exp) => acc + exp.amount);
+
+        final bDamaged = bId == 'main_branch'
+            ? damagedList.where((dmg) {
+                final start = bOrderMetrics.filterStartDate;
+                final end = bOrderMetrics.filterEndDate;
+                if (start != null && dmg.createdAt.isBefore(start)) return false;
+                if (end != null && dmg.createdAt.isAfter(end)) return false;
+                return true;
+              }).fold<double>(0.0, (acc, dmg) => acc + dmg.totalLoss)
+            : 0.0;
+
+        final bNetProfit = bOrderMetrics.netProfit - bExpenses - bDamaged;
+        final bMargin = bOrderMetrics.totalRevenue > 0
+            ? (bNetProfit / bOrderMetrics.totalRevenue) * 100
+            : 0.0;
+
+        branchBreakdown.add(BranchPerformanceMetrics(
+          branchId: bId,
+          branchName: entry.value.name,
+          isWarehouse: entry.value.isWarehouse,
+          revenue: bOrderMetrics.totalRevenue,
+          cost: bOrderMetrics.totalCost,
+          expenses: bExpenses,
+          damagedLoss: bDamaged,
+          netProfit: bNetProfit,
+          profitMargin: bMargin,
+          ordersCount: bOrderMetrics.combinedMetrics.count,
+          refundedAmount: bOrderMetrics.combinedMetrics.refundedAmount,
+        ));
+      }
+      branchBreakdown.sort((a, b) => b.netProfit.compareTo(a.netProfit));
+
+      // Filter orders, expenses, and damaged goods by selected branch if != 'all'
+      final bool isBranchFiltered = branchId.isNotEmpty && branchId != 'all';
+      final List<OrderModel> scopedOrders = isBranchFiltered
+          ? orders.where((o) => o.branchId == branchId).toList()
+          : orders;
+      final List<ExpenseModel> scopedExpenses = isBranchFiltered
+          ? expenses.where((e) {
+              final eb = (e.branchId != null && e.branchId!.isNotEmpty)
+                  ? e.branchId!
+                  : 'main_branch';
+              return eb == branchId;
+            }).toList()
+          : expenses;
+      final List<DamagedStockModel> scopedDamaged = isBranchFiltered
+          ? (branchId == 'main_branch' ? damagedList : const <DamagedStockModel>[])
+          : damagedList;
+
       // 2. Compute metrics cleanly via type-safe calculators with selected date period
       final orderMetrics = orderCalculator.calculate(
-        orders: orders,
+        orders: scopedOrders,
         products: products,
         periodType: periodType,
         customStartDate: customStartDate,
@@ -155,7 +269,7 @@ class DashboardRepositoryImpl implements DashboardRepository {
           .toList();
 
       // 4. Compute Operational Expenses in selected period
-      final periodExpenses = expenses.where((exp) {
+      final periodExpenses = scopedExpenses.where((exp) {
         final start = orderMetrics.filterStartDate;
         final end = orderMetrics.filterEndDate;
         if (start != null && exp.date.isBefore(start)) return false;
@@ -181,7 +295,7 @@ class DashboardRepositoryImpl implements DashboardRepository {
       final String topExpenseCategory = topCat != null ? topCat!.labelKey : '';
 
       // 5. Compute Damaged Goods / Inventory Waste Loss in selected period
-      final periodDamaged = damagedList.where((dmg) {
+      final periodDamaged = scopedDamaged.where((dmg) {
         final start = orderMetrics.filterStartDate;
         final end = orderMetrics.filterEndDate;
         if (start != null && dmg.createdAt.isBefore(start)) return false;
@@ -272,6 +386,8 @@ class DashboardRepositoryImpl implements DashboardRepository {
         monthlySalariesPool: monthlySalariesPool,
         periodAdvancesTotal: periodAdvancesTotal,
         periodPaidSalariesTotal: periodPaidSalariesTotal,
+        selectedBranchId: branchId,
+        branchBreakdown: branchBreakdown,
       );
     } catch (e) {
       debugPrint('DashboardRepositoryImpl getDashboardAnalytics error: $e');

@@ -76,6 +76,7 @@ class PhysicalStocktakeDialog extends StatefulWidget {
 class _PhysicalStocktakeDialogState extends State<PhysicalStocktakeDialog> {
   final List<_StocktakeItem> _allItems = [];
   final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _barcodeScanController = TextEditingController();
   final TextEditingController _notesController = TextEditingController();
 
   String _searchQuery = '';
@@ -119,6 +120,7 @@ class _PhysicalStocktakeDialogState extends State<PhysicalStocktakeDialog> {
   @override
   void dispose() {
     _searchController.dispose();
+    _barcodeScanController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -407,9 +409,75 @@ class _PhysicalStocktakeDialogState extends State<PhysicalStocktakeDialog> {
     );
   }
 
+  void _handleBarcodeScan(String rawCode) {
+    final code = rawCode.trim().toLowerCase();
+    if (code.isEmpty) return;
+
+    final matchIdx = _allItems.indexWhere((it) {
+      final skuLower = it.sku.trim().toLowerCase();
+      final prodIdLower = it.product.id.trim().toLowerCase();
+      final varSkuLower = (it.variation?.sku ?? '').trim().toLowerCase();
+      return skuLower == code || prodIdLower == code || varSkuLower == code;
+    });
+
+    if (matchIdx != -1) {
+      setState(() {
+        _allItems[matchIdx].countedStock += 1;
+        _searchQuery = _allItems[matchIdx].sku;
+        _searchController.text = _allItems[matchIdx].sku;
+      });
+      _barcodeScanController.clear();
+      HelperFun.successSnackbar(
+        'تم المسح (+1)',
+        '${_allItems[matchIdx].title}: العد الفعلي = ${_allItems[matchIdx].countedStock}',
+      );
+    } else {
+      HelperFun.errorSnackbar(
+        title: 'غير موجود',
+        message: 'لم يتم العثور على منتج بهذا الباركود / SKU: $rawCode',
+      );
+    }
+  }
+
   Widget _buildFilterBar(bool isDark, bool isArabic) {
     return Row(
       children: [
+        // Quick Barcode / SKU Scanner (+1)
+        Expanded(
+          flex: 3,
+          child: SizedBox(
+            height: 40,
+            child: TextField(
+              controller: _barcodeScanController,
+              onSubmitted: _handleBarcodeScan,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                hintText: isArabic ? 'امسح الباركود / SKU (+1)...' : 'Scan Barcode / SKU (+1)...',
+                hintStyle: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? AppColor.textMutedDark : AppColor.textMutedLight,
+                ),
+                prefixIcon: const Icon(Icons.qr_code_scanner_rounded, size: 18, color: AppColor.primary),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                filled: true,
+                fillColor: isDark ? AppColor.darkSubCard : AppColor.lightSubCard,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(
+                    color: AppColor.primary.withValues(alpha: 0.4),
+                  ),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(
+                    color: AppColor.primary.withValues(alpha: 0.35),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
         // Search Input
         Expanded(
           flex: 4,

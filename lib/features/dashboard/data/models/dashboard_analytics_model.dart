@@ -175,6 +175,49 @@ class ProductSalesItemMetrics extends Equatable {
       ];
 }
 
+class BranchPerformanceMetrics extends Equatable {
+  final String branchId;
+  final String branchName;
+  final bool isWarehouse;
+  final double revenue;
+  final double cost;
+  final double expenses;
+  final double damagedLoss;
+  final double netProfit;
+  final double profitMargin;
+  final int ordersCount;
+  final double refundedAmount;
+
+  const BranchPerformanceMetrics({
+    required this.branchId,
+    required this.branchName,
+    this.isWarehouse = false,
+    required this.revenue,
+    required this.cost,
+    required this.expenses,
+    required this.damagedLoss,
+    required this.netProfit,
+    required this.profitMargin,
+    required this.ordersCount,
+    this.refundedAmount = 0.0,
+  });
+
+  @override
+  List<Object?> get props => [
+        branchId,
+        branchName,
+        isWarehouse,
+        revenue,
+        cost,
+        expenses,
+        damagedLoss,
+        netProfit,
+        profitMargin,
+        ordersCount,
+        refundedAmount,
+      ];
+}
+
 class DashboardAnalyticsModel extends Equatable {
   final double totalRevenue;
   final double totalCost;
@@ -227,6 +270,10 @@ class DashboardAnalyticsModel extends Equatable {
   final double periodAdvancesTotal;
   final double periodPaidSalariesTotal;
 
+  // Multi-branch breakdown & active branch filter
+  final String selectedBranchId;
+  final List<BranchPerformanceMetrics> branchBreakdown;
+
   const DashboardAnalyticsModel({
     double? totalRevenue,
     double? totalCost,
@@ -264,6 +311,8 @@ class DashboardAnalyticsModel extends Equatable {
     double? monthlySalariesPool,
     double? periodAdvancesTotal,
     double? periodPaidSalariesTotal,
+    this.selectedBranchId = 'all',
+    this.branchBreakdown = const [],
   })  : totalRevenue = totalRevenue ?? 0.0,
         totalCost = totalCost ?? 0.0,
         netProfit = netProfit ?? 0.0,
@@ -328,7 +377,9 @@ class DashboardAnalyticsModel extends Equatable {
         activeEmployeesCount = 0,
         monthlySalariesPool = 0.0,
         periodAdvancesTotal = 0.0,
-        periodPaidSalariesTotal = 0.0;
+        periodPaidSalariesTotal = 0.0,
+        selectedBranchId = 'all',
+        branchBreakdown = const [];
 
   @override
   List<Object?> get props => [
@@ -368,6 +419,8 @@ class DashboardAnalyticsModel extends Equatable {
         monthlySalariesPool,
         periodAdvancesTotal,
         periodPaidSalariesTotal,
+        selectedBranchId,
+        branchBreakdown,
       ];
 }
 

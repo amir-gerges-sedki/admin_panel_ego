@@ -10,21 +10,26 @@ class DashboardCubit extends Cubit<DashboardState> {
   DashboardPeriodType _currentPeriod = DashboardPeriodType.allTime;
   DateTime? _customStart;
   DateTime? _customEnd;
+  String _selectedBranchId = 'all';
 
   DashboardCubit(this.dashboardRepository) : super(DashboardInitial());
 
   DashboardPeriodType get currentPeriod => _currentPeriod;
   DateTime? get customStart => _customStart;
   DateTime? get customEnd => _customEnd;
+  String get selectedBranchId => _selectedBranchId;
 
   Future<void> loadDashboard({
     DashboardPeriodType? period,
     DateTime? customStart,
     DateTime? customEnd,
+    String? branchId,
+    bool forceRefresh = false,
   }) async {
     if (period != null) _currentPeriod = period;
     if (customStart != null) _customStart = customStart;
     if (customEnd != null) _customEnd = customEnd;
+    if (branchId != null) _selectedBranchId = branchId;
 
     emit(DashboardLoading());
     try {
@@ -32,12 +37,16 @@ class DashboardCubit extends Cubit<DashboardState> {
         periodType: _currentPeriod,
         customStartDate: _customStart,
         customEndDate: _customEnd,
+        branchId: _selectedBranchId,
+        forceRefresh: forceRefresh,
       );
       emit(DashboardLoaded(data));
     } catch (e) {
       emit(DashboardError(e.toString()));
     }
   }
+
+  Future<void> refreshDashboard() => loadDashboard(forceRefresh: true);
 
   Future<void> changePeriod(
     DashboardPeriodType period, {
@@ -54,10 +63,16 @@ class DashboardCubit extends Cubit<DashboardState> {
         periodType: _currentPeriod,
         customStartDate: _customStart,
         customEndDate: _customEnd,
+        branchId: _selectedBranchId,
       );
       emit(DashboardLoaded(data));
     } catch (e) {
       emit(DashboardError(e.toString()));
     }
+  }
+
+  Future<void> changeBranch(String branchId) async {
+    _selectedBranchId = branchId;
+    await loadDashboard();
   }
 }

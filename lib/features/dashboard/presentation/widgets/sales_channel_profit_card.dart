@@ -10,8 +10,13 @@ import '../screens/product_sales_report_screen.dart';
 
 class SalesChannelProfitCard extends StatelessWidget {
   final DashboardAnalyticsModel analytics;
+  final bool isOnlineStoreEnabled;
 
-  const SalesChannelProfitCard({super.key, required this.analytics});
+  const SalesChannelProfitCard({
+    super.key,
+    required this.analytics,
+    this.isOnlineStoreEnabled = true,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -106,8 +111,8 @@ class SalesChannelProfitCard extends StatelessWidget {
           ),
           const SizedBox(height: AppSizes.md),
 
-          // Channel Ratio Progress Bar
-          if (combined.revenue > 0) ...[
+          // Channel Ratio Progress Bar (only when Online Store is enabled)
+          if (isOnlineStoreEnabled && combined.revenue > 0) ...[
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -202,8 +207,10 @@ class SalesChannelProfitCard extends StatelessWidget {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(child: onlineCard),
-                    const SizedBox(width: AppSizes.md),
+                    if (isOnlineStoreEnabled) ...[
+                      Expanded(child: onlineCard),
+                      const SizedBox(width: AppSizes.md),
+                    ],
                     Expanded(child: posCard),
                     const SizedBox(width: AppSizes.md),
                     Expanded(child: consolidatedCard),
@@ -213,8 +220,10 @@ class SalesChannelProfitCard extends StatelessWidget {
 
               return Column(
                 children: [
-                  onlineCard,
-                  const SizedBox(height: AppSizes.md),
+                  if (isOnlineStoreEnabled) ...[
+                    onlineCard,
+                    const SizedBox(height: AppSizes.md),
+                  ],
                   posCard,
                   const SizedBox(height: AppSizes.md),
                   consolidatedCard,

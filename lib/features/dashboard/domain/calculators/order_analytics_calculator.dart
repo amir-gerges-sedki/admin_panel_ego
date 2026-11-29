@@ -227,78 +227,17 @@ class OrderAnalyticsCalculator {
       count++;
 
       // Build returned item quantities map from returnHistory
-      final Map<String, int> returnedQuantities = {};
-      for (final ret in order.returnHistory) {
-        final retItems = ret['items'];
-        if (retItems is List) {
-          for (final ri in retItems) {
-            if (ri is Map) {
-              final pId = (ri['productId'] ?? ri['id'])?.toString().trim() ?? '';
-              final sku = ri['sku']?.toString().trim() ?? '';
-              final q = (ri['quantity'] as num?)?.toInt() ?? 1;
-              if (sku.isNotEmpty) {
-                returnedQuantities['sku:${sku.toLowerCase()}'] =
-                    (returnedQuantities['sku:${sku.toLowerCase()}'] ?? 0) + q;
-              }
-              if (pId.isNotEmpty) {
-                returnedQuantities['pid:$pId'] = (returnedQuantities['pid:$pId'] ?? 0) + q;
-              }
-            }
-          }
-        }
-      }
+      final returnedQuantities = _buildReturnedQuantitiesMap(order);
 
       double orderCost = 0.0;
       for (final item in order.items) {
         final originalQty = item.quantity > 0 ? item.quantity : 1;
-        int returnedQty = 0;
-        final skuKey = item.sku.isNotEmpty ? 'sku:${item.sku.toLowerCase()}' : '';
-        final pidKey = item.productId.isNotEmpty ? 'pid:${item.productId}' : '';
-
-        if (skuKey.isNotEmpty && returnedQuantities.containsKey(skuKey)) {
-          returnedQty = returnedQuantities[skuKey]!;
-        } else if (pidKey.isNotEmpty && returnedQuantities.containsKey(pidKey)) {
-          returnedQty = returnedQuantities[pidKey]!;
-        }
+        final returnedQty = _getReturnedQtyForItem(item, returnedQuantities);
 
         final netQty = (originalQty - returnedQty).clamp(0, originalQty);
         if (netQty <= 0) continue;
 
-        double unitCost = 0.0;
-        if (products.isNotEmpty) {
-          final matchedProd = products
-              .where((p) =>
-                  p.id == item.productId ||
-                  (p.title.isNotEmpty &&
-                      p.title.toLowerCase() == item.title.toLowerCase()))
-              .firstOrNull;
-
-          if (matchedProd != null) {
-            if (matchedProd.productVariations.isNotEmpty) {
-              final matchedVar = matchedProd.productVariations.where((v) {
-                if (item.sku.isNotEmpty &&
-                    v.sku.toLowerCase() == item.sku.toLowerCase()) {
-                  return true;
-                }
-                if (item.selectedVariation.isNotEmpty) {
-                  return item.selectedVariation.entries.every((e) =>
-                      (v.attributeValues[e.key] ?? '').toLowerCase() ==
-                      e.value.toLowerCase());
-                }
-                return false;
-              }).firstOrNull;
-
-              if (matchedVar != null && matchedVar.costPrice > 0) {
-                unitCost = matchedVar.costPrice;
-              } else if (matchedProd.costPrice > 0) {
-                unitCost = matchedProd.costPrice;
-              }
-            } else if (matchedProd.costPrice > 0) {
-              unitCost = matchedProd.costPrice;
-            }
-          }
-        }
-
+        final unitCost = _resolveItemUnitCost(item, products);
         orderCost += unitCost * netQty;
       }
 
@@ -470,80 +409,40 @@ class OrderAnalyticsCalculator {
       final isPos = order.isPosSale;
 
       // Build returned item quantities map from returnHistory
-      final Map<String, int> returnedQuantities = {};
-      for (final ret in order.returnHistory) {
-        final retItems = ret['items'];
-        if (retItems is List) {
-          for (final ri in retItems) {
-            if (ri is Map) {
-              final pId = (ri['productId'] ?? ri['id'])?.toString().trim() ?? '';
-              final sku = ri['sku']?.toString().trim() ?? '';
-              final q = (ri['quantity'] as num?)?.toInt() ?? 1;
-              if (sku.isNotEmpty) {
-                returnedQuantities['sku:${sku.toLowerCase()}'] =
-                    (returnedQuantities['sku:${sku.toLowerCase()}'] ?? 0) + q;
-              }
-              if (pId.isNotEmpty) {
-                returnedQuantities['pid:$pId'] = (returnedQuantities['pid:$pId'] ?? 0) + q;
-              }
-            }
-          }
+      final returnedQuantities = _buildReturnedQuantitiesMap(order);
+
+      // Distribute order-level discounts (coupon + loyalty points) proportionally across items
+      final double rawOrderItemsTotal = order.items.fold<double>(
+        0.0,
+        (sum, it) => sum + (it.price * (it.quantity > 0 ? it.quantity : 1)),
+      );
+      double effectiveDiscount = order.discount;
+      if (effectiveDiscount <= 0 && order.totalAmount > 0 && rawOrderItemsTotal > 0) {
+        final expected = rawOrderItemsTotal + order.shippingCost + order.taxFee;
+        if (expected > order.totalAmount + 0.01) {
+          effectiveDiscount = expected - order.totalAmount;
         }
       }
+      final double discountRatio =
+          (rawOrderItemsTotal > 0 && effectiveDiscount > 0)
+              ? ((rawOrderItemsTotal - effectiveDiscount).clamp(0.0, rawOrderItemsTotal) /
+                  rawOrderItemsTotal)
+              : 1.0;
 
       for (final item in order.items) {
         final key = item.productId.isNotEmpty ? item.productId : item.title.trim().toLowerCase();
         if (key.isEmpty) continue;
 
         final originalQty = item.quantity > 0 ? item.quantity : 1;
-        int returnedQty = 0;
-        final skuKey = item.sku.isNotEmpty ? 'sku:${item.sku.toLowerCase()}' : '';
-        final pidKey = item.productId.isNotEmpty ? 'pid:${item.productId}' : '';
+        final returnedQty = _getReturnedQtyForItem(item, returnedQuantities);
 
-        if (skuKey.isNotEmpty && returnedQuantities.containsKey(skuKey)) {
-          returnedQty = returnedQuantities[skuKey]!;
-        } else if (pidKey.isNotEmpty && returnedQuantities.containsKey(pidKey)) {
-          returnedQty = returnedQuantities[pidKey]!;
-        }
-
-        final netQty = (originalQty - returnedQty).clamp(0, originalQty);
+        final netQty = (originalQty - returnedQty).clamp(0, originalQty).toInt();
         if (netQty <= 0) continue;
 
-        final revenue = item.price * netQty;
+        final revenue = (item.price * netQty) * discountRatio;
 
-        // Determine unit cost
-        double unitCost = 0.0;
-        ProductModel? matchedProd;
-        if (products.isNotEmpty) {
-          matchedProd = products
-              .where((p) =>
-                  p.id == item.productId ||
-                  (p.title.isNotEmpty && p.title.toLowerCase() == item.title.toLowerCase()))
-              .firstOrNull;
-
-          if (matchedProd != null) {
-            if (matchedProd.productVariations.isNotEmpty) {
-              final matchedVar = matchedProd.productVariations.where((v) {
-                if (item.sku.isNotEmpty && v.sku.toLowerCase() == item.sku.toLowerCase()) {
-                  return true;
-                }
-                if (item.selectedVariation.isNotEmpty) {
-                  return item.selectedVariation.entries.every((e) =>
-                      (v.attributeValues[e.key] ?? '').toLowerCase() == e.value.toLowerCase());
-                }
-                return false;
-              }).firstOrNull;
-
-              if (matchedVar != null && matchedVar.costPrice > 0) {
-                unitCost = matchedVar.costPrice;
-              } else if (matchedProd.costPrice > 0) {
-                unitCost = matchedProd.costPrice;
-              }
-            } else if (matchedProd.costPrice > 0) {
-              unitCost = matchedProd.costPrice;
-            }
-          }
-        }
+        final matchedProd = _findMatchingProduct(item, products);
+        final double unitCost = _resolveItemUnitCost(item, products);
 
         final itemCost = unitCost * netQty;
         final profit = revenue - itemCost;
@@ -626,5 +525,100 @@ class OrderAnalyticsCalculator {
       });
 
     return sortedList;
+  }
+
+  String _variationSignature(Map<dynamic, dynamic> attrs) {
+    if (attrs.isEmpty) return '';
+    final entries = attrs.entries
+        .map((e) => '${e.key.toString().trim().toLowerCase()}=${e.value.toString().trim().toLowerCase()}')
+        .toList()
+      ..sort();
+    return entries.join('&');
+  }
+
+  Map<String, int> _buildReturnedQuantitiesMap(OrderModel order) {
+    final Map<String, int> returnedQuantities = {};
+    for (final ret in order.returnHistory) {
+      final retItems = ret['items'];
+      if (retItems is! List) continue;
+      for (final ri in retItems) {
+        if (ri is! Map) continue;
+        final pId = (ri['productId'] ?? ri['id'])?.toString().trim() ?? '';
+        final sku = ri['sku']?.toString().trim() ?? '';
+        final q = (ri['quantity'] as num?)?.toInt() ?? 1;
+        final rawVar = ri['selectedVariation'];
+        final varSig = rawVar is Map ? _variationSignature(rawVar) : '';
+
+        if (sku.isNotEmpty) {
+          returnedQuantities['sku:${sku.toLowerCase()}'] =
+              (returnedQuantities['sku:${sku.toLowerCase()}'] ?? 0) + q;
+        }
+        if (pId.isNotEmpty && varSig.isNotEmpty) {
+          returnedQuantities['pid:$pId|var:$varSig'] =
+              (returnedQuantities['pid:$pId|var:$varSig'] ?? 0) + q;
+        } else if (pId.isNotEmpty) {
+          returnedQuantities['pid:$pId'] =
+              (returnedQuantities['pid:$pId'] ?? 0) + q;
+        }
+      }
+    }
+    return returnedQuantities;
+  }
+
+  int _getReturnedQtyForItem(OrderItemModel item, Map<String, int> returnedQuantities) {
+    final skuKey = item.sku.isNotEmpty ? 'sku:${item.sku.toLowerCase()}' : '';
+    if (skuKey.isNotEmpty && returnedQuantities.containsKey(skuKey)) {
+      return returnedQuantities[skuKey]!;
+    }
+    final varSig = _variationSignature(item.selectedVariation);
+    if (item.productId.isNotEmpty && varSig.isNotEmpty) {
+      final varKey = 'pid:${item.productId}|var:$varSig';
+      if (returnedQuantities.containsKey(varKey)) {
+        return returnedQuantities[varKey]!;
+      }
+    }
+    final pidKey = item.productId.isNotEmpty ? 'pid:${item.productId}' : '';
+    if (pidKey.isNotEmpty && returnedQuantities.containsKey(pidKey)) {
+      return returnedQuantities[pidKey]!;
+    }
+    return 0;
+  }
+
+  ProductModel? _findMatchingProduct(OrderItemModel item, List<ProductModel> products) {
+    if (products.isEmpty) return null;
+    return products
+        .where((p) =>
+            p.id == item.productId ||
+            (p.title.isNotEmpty && p.title.toLowerCase() == item.title.toLowerCase()))
+        .firstOrNull;
+  }
+
+  double _resolveItemUnitCost(OrderItemModel item, List<ProductModel> products) {
+    final matchedProd = _findMatchingProduct(item, products);
+    if (matchedProd == null) return 0.0;
+
+    if (matchedProd.productVariations.isNotEmpty) {
+      final matchedVar = matchedProd.productVariations.where((v) {
+        if (item.sku.isNotEmpty && v.sku.toLowerCase() == item.sku.toLowerCase()) {
+          return true;
+        }
+        if (item.selectedVariation.isNotEmpty) {
+          return item.selectedVariation.entries.every((e) {
+            final kLower = e.key.trim().toLowerCase();
+            final matchedAttrKey = v.attributeValues.keys
+                .where((vk) => vk.trim().toLowerCase() == kLower)
+                .firstOrNull;
+            final attrVal = matchedAttrKey != null ? v.attributeValues[matchedAttrKey] : null;
+            return (attrVal ?? '').trim().toLowerCase() == e.value.trim().toLowerCase();
+          });
+        }
+        return false;
+      }).firstOrNull;
+
+      if (matchedVar != null && matchedVar.costPrice > 0) {
+        return matchedVar.costPrice;
+      }
+    }
+    return matchedProd.costPrice > 0 ? matchedProd.costPrice : 0.0;
   }
 }

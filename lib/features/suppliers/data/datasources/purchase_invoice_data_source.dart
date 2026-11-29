@@ -279,10 +279,20 @@ class PurchaseInvoiceDataSourceImpl implements PurchaseInvoiceDataSource {
             final Map<String, int> vBranchStock = Map<String, int>.from(v.branchStock);
             vBranchStock[effectiveBranchId] = (vBranchStock[effectiveBranchId] ?? 0) + quantity;
 
+            // Weighted Average Cost (WAC) calculation
+            final double oldCost = v.costPrice > 0 ? v.costPrice : unitCost;
+            final int oldQty = v.stock > 0 ? v.stock : 0;
+            final double wacCost = (unitCost > 0 && (oldQty + quantity) > 0)
+                ? double.parse(
+                    (((oldQty * oldCost) + (quantity * unitCost)) / (oldQty + quantity))
+                        .toStringAsFixed(2),
+                  )
+                : v.costPrice;
+
             return v.copyWith(
               stock: updatedVStock,
               branchStock: vBranchStock,
-              costPrice: unitCost > 0 ? unitCost : v.costPrice,
+              costPrice: wacCost,
             );
           }
           return v;
@@ -291,14 +301,27 @@ class PurchaseInvoiceDataSourceImpl implements PurchaseInvoiceDataSource {
         newStock = updatedVariations.fold<int>(0, (acc, v) => acc + v.stock);
       }
 
+      // Weighted Average Cost (WAC) for base product
+      final int oldProdQty = previousStock > 0 && updatedVariations.isEmpty
+          ? previousStock
+          : (product.stock > 0 ? product.stock : 0);
+      final double oldProdCost = product.costPrice > 0 ? product.costPrice : unitCost;
+      final double wacProdCost = (unitCost > 0 && (oldProdQty + quantity) > 0)
+          ? double.parse(
+              (((oldProdQty * oldProdCost) + (quantity * unitCost)) /
+                      (oldProdQty + quantity))
+                  .toStringAsFixed(2),
+            )
+          : product.costPrice;
+
       // Update Product in Firestore
       final updateMap = <String, dynamic>{
         'stock': newStock,
         'branchStock': updatedBranchStock,
         'updatedAt': FieldValue.serverTimestamp(),
       };
-      if (unitCost > 0) {
-        updateMap['costPrice'] = unitCost;
+      if (unitCost > 0 && wacProdCost > 0) {
+        updateMap['costPrice'] = wacProdCost;
       }
       if (updatedVariations.isNotEmpty) {
         updateMap['productVariations'] =

@@ -8,6 +8,7 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../data/models/purchase_invoice_model.dart';
 import '../../utils/supplier_invoice_printer.dart';
 import '../cubit/supplier_cubit.dart';
+import 'create_purchase_invoice_dialog.dart';
 import 'edit_purchase_invoice_dialog.dart';
 import 'record_payment_dialog.dart';
 
@@ -482,6 +483,28 @@ class PurchaseInvoiceDetailsDialog extends StatelessWidget {
                           },
                         ),
                       ],
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0D9488),
+                          side: BorderSide(color: const Color(0xFF0D9488).withValues(alpha: 0.5)),
+                        ),
+                        icon: const Icon(Icons.copy_all_rounded, size: 16),
+                        label: const Text(
+                          'تكرار الفاتورة',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(context);
+                          CreatePurchaseInvoiceDialog.show(
+                            context,
+                            initialSupplierId: invoice.supplierId,
+                            initialBranchId: invoice.targetBranchId,
+                            initialBranchName: invoice.targetBranchName,
+                            initialItems: invoice.items,
+                          );
+                        },
+                      ),
                     ],
                   ),
                   ElevatedButton(

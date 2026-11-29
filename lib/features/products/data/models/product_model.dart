@@ -85,6 +85,36 @@ class ProductModel extends Equatable {
     return 0;
   }
 
+  /// Sums stock only across the currently configured active branches.
+  int getStockForActiveBranches(List<String> activeBranchIds) {
+    if (activeBranchIds.isEmpty) return getStockForBranch('all');
+    return activeBranchIds.fold<int>(0, (sum, bId) => sum + getStockForBranch(bId));
+  }
+
+  /// Returns any branchStock entries whose branch ID is no longer in [activeBranchIds].
+  Map<String, int> getOrphanedBranchStock(List<String> activeBranchIds) {
+    if (activeBranchIds.isEmpty) return const {};
+    final activeSet = activeBranchIds.toSet();
+    final Map<String, int> orphaned = {};
+
+    if (isVariable && productVariations.isNotEmpty) {
+      for (final v in productVariations) {
+        v.branchStock.forEach((k, val) {
+          if (!activeSet.contains(k) && val > 0) {
+            orphaned[k] = (orphaned[k] ?? 0) + val;
+          }
+        });
+      }
+    } else {
+      branchStock.forEach((k, val) {
+        if (!activeSet.contains(k) && val > 0) {
+          orphaned[k] = (orphaned[k] ?? 0) + val;
+        }
+      });
+    }
+    return orphaned;
+  }
+
 
   bool get isVariable =>
       productType == 'variable' || productVariations.isNotEmpty;

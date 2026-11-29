@@ -38,6 +38,7 @@ class PosScreen extends StatefulWidget {
 class _PosScreenState extends State<PosScreen> {
   final FocusNode _scannerFocusNode = FocusNode();
   bool _isDialogOpen = false;
+  bool _barcodeOnlyMode = false;
 
   @override
   void initState() {
@@ -211,25 +212,27 @@ class _PosScreenState extends State<PosScreen> {
 
             // 3. Main Working Area
             Expanded(
-              child: isDesktop
-                  ? const Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Left 65%: Product Grid & Category Filters
-                        Expanded(
-                          flex: 7,
-                          child: PosProductGrid(),
-                        ),
-                        SizedBox(width: AppSizes.md),
+              child: _barcodeOnlyMode
+                  ? const PosCartPanel()
+                  : (isDesktop
+                      ? const Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Left 65%: Product Grid & Category Filters
+                            Expanded(
+                              flex: 7,
+                              child: PosProductGrid(),
+                            ),
+                            SizedBox(width: AppSizes.md),
 
-                        // Right 35%: Cart & Payment Register
-                        Expanded(
-                          flex: 5,
-                          child: PosCartPanel(),
-                        ),
-                      ],
-                    )
-                  : _buildMobileTabletLayout(isDark),
+                            // Right 35%: Cart & Payment Register
+                            Expanded(
+                              flex: 5,
+                              child: PosCartPanel(),
+                            ),
+                          ],
+                        )
+                      : _buildMobileTabletLayout(isDark)),
             ),
           ],
         ),
@@ -426,6 +429,17 @@ class _PosScreenState extends State<PosScreen> {
                               ),
                               const SizedBox(width: 5),
                               _buildShortcutBadge('F9', isVeryCompact ? null : 'shortcut_f9_clear'.tr, isDark, onTap: _onF9Pressed),
+                              const SizedBox(width: 6),
+                              _buildShortcutBadge(
+                                _barcodeOnlyMode ? 'باركود فقط' : 'عرض الشبكة',
+                                isVeryCompact ? null : (_barcodeOnlyMode ? 'إظهار الكتالوج' : 'وضع الباركود السريع'),
+                                isDark,
+                                color: _barcodeOnlyMode ? const Color(0xFF0D9488) : const Color(0xFF64748B),
+                                onTap: () {
+                                  setState(() => _barcodeOnlyMode = !_barcodeOnlyMode);
+                                  _scannerFocusNode.requestFocus();
+                                },
+                              ),
                               const SizedBox(width: 8),
                               _buildSalesPersonBadge(isDark),
                             ],

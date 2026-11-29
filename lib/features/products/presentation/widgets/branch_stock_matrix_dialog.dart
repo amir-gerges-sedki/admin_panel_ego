@@ -232,7 +232,8 @@ class _BranchStockMatrixDialogState extends State<BranchStockMatrixDialog> with 
           ];
         }
 
-        final totalStock = _product.getStockForBranch('all');
+        final activeIds = branches.map((b) => b.id).toList();
+        final totalStock = _product.getStockForActiveBranches(activeIds);
         final totalInventoryCost = totalStock * _product.costPrice;
         final totalInventoryRetail = totalStock * _product.effectivePrice;
 
@@ -424,13 +425,148 @@ class _BranchStockMatrixDialogState extends State<BranchStockMatrixDialog> with 
     );
   }
 
+  Future<void> _resolveOrphanedStock({
+    required List<String> activeBranchIds,
+    String? moveToBranchId,
+    String? moveToBranchName,
+  }) async {
+    setState(() => _isUpdating = true);
+    try {
+      final activeSet = activeBranchIds.toSet();
+      ProductModel updatedProduct;
+
+      if (_product.isVariable && _product.productVariations.isNotEmpty) {
+        final updatedVars = _product.productVariations.map((v) {
+          final Map<String, int> nextBStock = {};
+          int orphanedQty = 0;
+          v.branchStock.forEach((k, val) {
+            if (activeSet.contains(k)) {
+              nextBStock[k] = val;
+            } else if (val > 0) {
+              orphanedQty += val;
+            }
+          });
+          if (moveToBranchId != null && orphanedQty > 0) {
+            nextBStock[moveToBranchId] = (nextBStock[moveToBranchId] ?? 0) + orphanedQty;
+          }
+          final nextVStock = nextBStock.values.fold<int>(0, (s, x) => s + x);
+          return v.copyWith(branchStock: nextBStock, stock: nextVStock);
+        }).toList();
+
+        final nextTotal = updatedVars.fold<int>(0, (s, v) => s + v.stock);
+        final Map<String, int> aggBranch = {};
+        for (final bId in activeBranchIds) {
+          aggBranch[bId] = updatedVars.fold<int>(0, (s, v) => s + (v.branchStock[bId] ?? 0));
+        }
+        updatedProduct = _product.copyWith(
+          productVariations: updatedVars,
+          branchStock: aggBranch,
+          stock: nextTotal,
+        );
+      } else {
+        final Map<String, int> nextBStock = {};
+        int orphanedQty = 0;
+        _product.branchStock.forEach((k, val) {
+          if (activeSet.contains(k)) {
+            nextBStock[k] = val;
+          } else if (val > 0) {
+            orphanedQty += val;
+          }
+        });
+        if (moveToBranchId != null && orphanedQty > 0) {
+          nextBStock[moveToBranchId] = (nextBStock[moveToBranchId] ?? 0) + orphanedQty;
+        }
+        final nextTotal = nextBStock.values.fold<int>(0, (s, x) => s + x);
+        updatedProduct = _product.copyWith(branchStock: nextBStock, stock: nextTotal);
+      }
+
+      await context.read<ProductCubit>().updateProduct(updatedProduct);
+      if (mounted) {
+        setState(() => _product = updatedProduct);
+        HelperFun.showNotificationAlert(
+          title: 'branch_stock_title'.tr,
+          message: moveToBranchName != null
+              ? 'تم نقل الرصيد المعلّق إلى $moveToBranchName بنجاح'
+              : 'تم تصفير الرصيد غير الموزّع بنجاح',
+          context: context,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        HelperFun.showNotificationAlert(
+          title: 'branch_stock_title'.tr,
+          message: 'خطأ: $e',
+          context: context,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isUpdating = false);
+    }
+  }
+
   Widget _buildBranchesOverviewTab(bool isDark, List<StoreBranchModel> branches) {
+    final activeIds = branches.map((b) => b.id).toList();
+    final orphaned = _product.getOrphanedBranchStock(activeIds);
+    final orphanedTotal = orphaned.values.fold<int>(0, (s, v) => s + v);
+    final primaryBranch = branches.firstWhere(
+      (b) => b.isPrimary,
+      orElse: () => branches.first,
+    );
+
     return ListView.separated(
       padding: const EdgeInsets.all(AppSizes.md),
-      itemCount: branches.length,
+      itemCount: branches.length + (orphanedTotal > 0 ? 1 : 0),
       separatorBuilder: (ctx, idx) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
-        final branch = branches[index];
+        if (orphanedTotal > 0 && index == 0) {
+          return Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF59E0B).withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd),
+              border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.4)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'يوجد رصيد غير موزّع أو تابع لفرع محذوف ($orphanedTotal قطعة)',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFFD97706)),
+                      ),
+                      Text(
+                        orphaned.entries.map((e) => '${e.key}: ${e.value}').join(' • '),
+                        style: TextStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: _isUpdating
+                      ? null
+                      : () => _resolveOrphanedStock(
+                            activeBranchIds: activeIds,
+                            moveToBranchId: primaryBranch.id,
+                            moveToBranchName: primaryBranch.name,
+                          ),
+                  child: Text('نقل إلى ${primaryBranch.name}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+                TextButton(
+                  onPressed: _isUpdating ? null : () => _resolveOrphanedStock(activeBranchIds: activeIds),
+                  style: TextButton.styleFrom(foregroundColor: AppColor.error),
+                  child: const Text('تصفير', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+          );
+        }
+
+        final branchIndex = orphanedTotal > 0 ? index - 1 : index;
+        final branch = branches[branchIndex];
         final stockAtBranch = _product.getStockForBranch(branch.id);
         final isLowStock = stockAtBranch <= (_product.lowStockThreshold ?? 5);
 

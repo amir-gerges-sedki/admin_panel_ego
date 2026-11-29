@@ -728,6 +728,8 @@ class OrderModel extends Equatable {
   final List<Map<String, dynamic>> returnHistory;
   final double refundedAmount;
   final String returnReason;
+  final String branchId;
+  final String branchName;
   final Map<String, dynamic> rawDocData;
 
   const OrderModel({
@@ -755,6 +757,8 @@ class OrderModel extends Equatable {
     this.returnHistory = const [],
     this.refundedAmount = 0.0,
     this.returnReason = '',
+    this.branchId = 'main_branch',
+    this.branchName = '',
     this.rawDocData = const {},
   });
 
@@ -1197,6 +1201,10 @@ class OrderModel extends Equatable {
       returnHistory: parsedReturnHistory,
       refundedAmount: refundedAmount,
       returnReason: returnReason,
+      branchId: (json['branchId'] ?? json['BranchId'] ?? 'main_branch').toString().trim().isNotEmpty
+          ? (json['branchId'] ?? json['BranchId'] ?? 'main_branch').toString().trim()
+          : 'main_branch',
+      branchName: (json['branchName'] ?? json['BranchName'] ?? '').toString(),
       rawDocData: json,
     );
   }
