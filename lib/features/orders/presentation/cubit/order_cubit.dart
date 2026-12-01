@@ -168,6 +168,34 @@ class OrderCubit extends Cubit<OrderState> {
     }
   }
 
+  /// Assigns or reassigns the fulfillment branch for an online order and
+  /// atomically transfers the stock deduction from the old branch to the new one.
+  Future<bool> assignBranch({
+    required String orderId,
+    required String branchId,
+    required String branchName,
+  }) async {
+    try {
+      await orderRepository.assignOrderBranch(
+        orderId: orderId,
+        newBranchId: branchId,
+        newBranchName: branchName,
+      );
+      await loadOrders();
+      HelperFun.successSnackbar(
+        'تم تعيين فرع التنفيذ',
+        'تم توجيه الطلب #$orderId إلى "$branchName" وتحديث مخزون الفروع بنجاح',
+      );
+      return true;
+    } catch (e) {
+      HelperFun.errorSnackbar(
+        title: 'تعذر تعيين الفرع',
+        message: e.toString().replaceFirst('Exception: ', ''),
+      );
+      return false;
+    }
+  }
+
   /// Bulk update status for multiple selected orders with notification dispatch
   Future<bool> updateMultipleStatuses(List<String> orderIds, String newStatus) async {
     if (orderIds.isEmpty) return false;

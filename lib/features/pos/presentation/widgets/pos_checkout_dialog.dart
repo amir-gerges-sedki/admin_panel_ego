@@ -10,13 +10,25 @@ import '../cubit/pos_cubit.dart';
 import '../cubit/pos_state.dart';
 import '../cubit/shift_cubit.dart';
 import '../../../roles/presentation/cubit/auth_role_cubit.dart';
+import 'open_shift_dialog.dart';
 import 'quick_staff_switch_dialog.dart';
 
 /// Interactive checkout dialog with cash change calculator, card/instapay selection, and instant thermal printing
 class PosCheckoutDialog extends StatefulWidget {
   const PosCheckoutDialog({super.key});
 
-  static Future<bool?> show(BuildContext context) {
+  static Future<bool?> show(BuildContext context) async {
+    final activeShift = context.read<ShiftCubit>().state.activeShift;
+    if (activeShift == null) {
+      HelperFun.warningSnackbar(
+        title: 'يجب فتح وردية أولاً',
+        message: 'لا يمكن إتمام أي عملية بيع قبل فتح وردية كاشير مفعلة.',
+      );
+      await OpenShiftDialog.show(context);
+      return false;
+    }
+
+    if (!context.mounted) return false;
     return showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -428,28 +440,37 @@ class _PosCheckoutDialogState extends State<PosCheckoutDialog> {
                               : () async {
                                   final authState = context.read<AuthRoleCubit>().state;
                                   final activeShift = context.read<ShiftCubit>().state.activeShift;
+                                  if (activeShift == null) {
+                                    HelperFun.errorSnackbar(
+                                      title: 'لا توجد وردية مفعلة',
+                                      message: 'يرجى فتح وردية كاشير أولاً لإتمام عملية البيع.',
+                                    );
+                                    return;
+                                  }
 
                                   final effectiveCashierName = authState.currentEmployee?.name.trim().isNotEmpty == true
                                       ? authState.currentEmployee!.name.trim()
-                                      : (activeShift?.cashierName.trim().isNotEmpty == true
-                                          ? activeShift!.cashierName.trim()
+                                      : (activeShift.cashierName.trim().isNotEmpty
+                                          ? activeShift.cashierName.trim()
                                           : (authState.isAuthenticated && authState.activeAdminName.isNotEmpty
                                               ? authState.activeAdminName
                                               : 'Store Cashier'));
 
                                   final effectiveCashierId = authState.currentEmployee?.id.trim().isNotEmpty == true
                                       ? authState.currentEmployee!.id.trim()
-                                      : (activeShift?.cashierId ?? '');
+                                      : activeShift.cashierId;
 
                                   final success = await context.read<PosCubit>().completeSale(
                                         cashierName: effectiveCashierName,
                                         cashierId: effectiveCashierId,
-                                        branchId: activeShift?.branchId ?? (authState.activeBranchId.isNotEmpty ? authState.activeBranchId : 'main_branch'),
-                                        branchName: activeShift?.branchName ?? 'Main Branch',
-                                        shiftId: activeShift?.id ?? '',
+                                        branchId: activeShift.branchId.isNotEmpty
+                                            ? activeShift.branchId
+                                            : (authState.activeBranchId.isNotEmpty ? authState.activeBranchId : 'main_branch'),
+                                        branchName: activeShift.branchName.isNotEmpty ? activeShift.branchName : 'Main Branch',
+                                        shiftId: activeShift.id,
                                         autoPrint: _autoPrint,
                                       );
-                                  if (success && activeShift != null && context.mounted) {
+                                  if (success && context.mounted) {
                                     context.read<ShiftCubit>().recordShiftSale(
                                           amount: grandTotal,
                                           paymentMethod: state.paymentMethod,
@@ -560,7 +581,6 @@ class _PosCheckoutDialogState extends State<PosCheckoutDialog> {
       color: matched != null
           ? Colors.amber.withValues(alpha: isDark ? 0.12 : 0.08)
           : (isDark ? AppColor.darkSubCard : AppColor.lightSubCard),
-      borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd),
         side: BorderSide(

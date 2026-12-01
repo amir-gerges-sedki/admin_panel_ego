@@ -9,6 +9,8 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../data/models/pos_cart_item_model.dart';
 import '../cubit/pos_cubit.dart';
 import '../cubit/pos_state.dart';
+import '../cubit/shift_cubit.dart';
+import 'open_shift_dialog.dart';
 import 'pos_checkout_dialog.dart';
 import 'quick_staff_switch_dialog.dart';
 
@@ -437,23 +439,43 @@ class PosCartPanel extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
 
-                    // Giant Checkout Button
-                    ElevatedButton.icon(
-                      onPressed: hasItems ? () => PosCheckoutDialog.show(context) : null,
-                      icon: const Icon(Icons.point_of_sale_rounded, size: 20),
-                      label: Text(
-                        hasItems
-                            ? 'complete_sale_pay_amount'.trParams({'amount': AppFormatters.formatEGP(state.grandTotal)})
-                            : 'empty_cart_title'.tr,
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColor.primary,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd)),
-                      ),
+                    // Giant Checkout Button (Requires Active Shift)
+                    Builder(
+                      builder: (context) {
+                        final hasActiveShift = context.watch<ShiftCubit>().state.activeShift != null;
+                        return ElevatedButton.icon(
+                          onPressed: !hasItems
+                              ? null
+                              : (hasActiveShift
+                                  ? () => PosCheckoutDialog.show(context)
+                                  : () {
+                                      HelperFun.warningSnackbar(
+                                        title: 'يجب فتح وردية أولاً',
+                                        message: 'لا يمكن إتمام البيع بدون وجود وردية كاشير مفعلة.',
+                                      );
+                                      OpenShiftDialog.show(context);
+                                    }),
+                          icon: Icon(
+                            hasActiveShift ? Icons.point_of_sale_rounded : Icons.lock_clock_rounded,
+                            size: 20,
+                          ),
+                          label: Text(
+                            !hasItems
+                                ? 'empty_cart_title'.tr
+                                : (hasActiveShift
+                                    ? 'complete_sale_pay_amount'.trParams({'amount': AppFormatters.formatEGP(state.grandTotal)})
+                                    : 'افتح وردية أولاً لإتمام البيع'),
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: hasActiveShift ? AppColor.primary : AppColor.warning,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd)),
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ),

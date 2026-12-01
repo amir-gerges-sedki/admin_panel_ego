@@ -5,6 +5,11 @@ abstract class OrderRepository {
   Future<List<OrderModel>> getOrders();
   Stream<List<OrderModel>> getOrdersStream();
   Future<void> updateOrderStatus(String orderId, String newStatus);
+  Future<void> assignOrderBranch({
+    required String orderId,
+    required String newBranchId,
+    required String newBranchName,
+  });
   Future<void> processOrderReturn({
     required String orderId,
     required List<Map<String, dynamic>> itemsToReturn,
@@ -32,6 +37,18 @@ class OrderRepositoryImpl implements OrderRepository {
   @override
   Future<void> updateOrderStatus(String orderId, String newStatus) =>
       remoteDataSource.updateOrderStatus(orderId, newStatus);
+
+  @override
+  Future<void> assignOrderBranch({
+    required String orderId,
+    required String newBranchId,
+    required String newBranchName,
+  }) =>
+      remoteDataSource.assignOrderBranch(
+        orderId: orderId,
+        newBranchId: newBranchId,
+        newBranchName: newBranchName,
+      );
 
   @override
   Future<void> processOrderReturn({

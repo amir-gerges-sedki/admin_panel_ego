@@ -10,6 +10,11 @@ abstract class OrderRemoteDataSource {
   Future<List<OrderModel>> getOrders();
   Stream<List<OrderModel>> getOrdersStream();
   Future<void> updateOrderStatus(String orderId, String newStatus);
+  Future<void> assignOrderBranch({
+    required String orderId,
+    required String newBranchId,
+    required String newBranchName,
+  });
   Future<void> processOrderReturn({
     required String orderId,
     required List<Map<String, dynamic>> itemsToReturn,
@@ -317,13 +322,31 @@ class OrderRemoteDataSourceImpl implements OrderRemoteDataSource {
     }
   }
 
-  Future<void> _adjustStockForItems(
-    List<dynamic> rawItems, {
-    required bool isRestock,
-    String branchId = 'main_branch',
-  }) async {
-    final List<StockAdjustmentItem> items = [];
+  Future<DocumentSnapshot<Map<String, dynamic>>?> _findOrderDoc(String orderId) async {
+    final cleanId = orderId.replaceAll('#', '').trim();
+    final idVariants = [orderId, cleanId, '#$cleanId'];
 
+    for (final idVar in idVariants) {
+      try {
+        final docSnap = await _ordersCollection.doc(idVar).get();
+        if (docSnap.exists) return docSnap;
+      } catch (_) {}
+    }
+
+    for (final field in ['orderId', 'id']) {
+      try {
+        final querySnap = await _ordersCollection
+            .where(field, whereIn: idVariants)
+            .limit(1)
+            .get();
+        if (querySnap.docs.isNotEmpty) return querySnap.docs.first;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  List<StockAdjustmentItem> _buildStockAdjustmentItems(List<dynamic> rawItems) {
+    final List<StockAdjustmentItem> items = [];
     for (final rawItem in rawItems) {
       if (rawItem is! Map) continue;
       final item = Map<String, dynamic>.from(rawItem);
@@ -349,7 +372,64 @@ class OrderRemoteDataSourceImpl implements OrderRemoteDataSource {
         title: item['title']?.toString(),
       ));
     }
+    return items;
+  }
 
+  @override
+  Future<void> assignOrderBranch({
+    required String orderId,
+    required String newBranchId,
+    required String newBranchName,
+  }) async {
+    final matchedDoc = await _findOrderDoc(orderId);
+    if (matchedDoc == null || !matchedDoc.exists) {
+      throw Exception('الطلب #$orderId غير موجود.');
+    }
+
+    final orderData = matchedDoc.data() ?? {};
+    final rawOldBranch = orderData['branchId']?.toString().trim() ?? '';
+    final oldBranchId = rawOldBranch.isNotEmpty ? rawOldBranch : 'main_branch';
+    final bool currentlyDeducted = orderData['stockDeducted'] != false;
+    final rawItems = (orderData['items'] is List && (orderData['items'] as List).isNotEmpty)
+        ? (orderData['items'] as List)
+        : <dynamic>[];
+
+    if (oldBranchId != newBranchId && currentlyDeducted && rawItems.isNotEmpty) {
+      final items = _buildStockAdjustmentItems(rawItems);
+      if (items.isNotEmpty) {
+        // Deduct from the new branch first with strict stock check so we never
+        // restock the old branch if the new branch lacks sufficient inventory.
+        await InventoryStockManager.executeAtomicStockAdjustment(
+          items: items,
+          isRestock: false,
+          branchId: newBranchId,
+          strictStockCheck: true,
+          firestore: _firestore,
+        );
+
+        await InventoryStockManager.executeAtomicStockAdjustment(
+          items: items,
+          isRestock: true,
+          branchId: oldBranchId,
+          strictStockCheck: false,
+          firestore: _firestore,
+        );
+      }
+    }
+
+    await matchedDoc.reference.update({
+      'branchId': newBranchId,
+      'branchName': newBranchName,
+      'updatedAt': DateTime.now().toIso8601String(),
+    });
+  }
+
+  Future<void> _adjustStockForItems(
+    List<dynamic> rawItems, {
+    required bool isRestock,
+    String branchId = 'main_branch',
+  }) async {
+    final items = _buildStockAdjustmentItems(rawItems);
     if (items.isEmpty) return;
 
     try {
@@ -413,11 +493,25 @@ class OrderRemoteDataSourceImpl implements OrderRemoteDataSource {
             orderData['customerId']?.toString() ??
             orderData['shippingAddress']?['userId']?.toString();
 
+        double itemsReturnValue = 0.0;
+        for (final item in itemsToReturn) {
+          final qty = (item['quantity'] as num?)?.toInt() ?? 1;
+          final price = (item['price'] as num?)?.toDouble() ?? 0.0;
+          final totalRef = (item['totalRefund'] as num?)?.toDouble();
+          itemsReturnValue += totalRef ?? (price * qty);
+        }
+        final double restockingFee =
+            (itemsReturnValue - refundAmount) > 0.01
+                ? (itemsReturnValue - refundAmount)
+                : 0.0;
+
         final returnRecord = {
           'id': 'RET_${DateTime.now().millisecondsSinceEpoch}',
           'timestamp': nowIso,
           'items': itemsToReturn,
+          'itemsReturnValue': itemsReturnValue,
           'refundAmount': refundAmount,
+          if (restockingFee > 0) 'restockingFee': restockingFee,
           'reason': reason,
           'restockInventory': restockInventory,
           'isFullReturn': isFullReturn,
@@ -556,6 +650,8 @@ class OrderRemoteDataSourceImpl implements OrderRemoteDataSource {
         final updatePayload = <String, dynamic>{
           'returnHistory': FieldValue.arrayUnion([returnRecord]),
           'refundedAmount': FieldValue.increment(refundAmount),
+          if (restockingFee > 0)
+            'restockingFeeTotal': FieldValue.increment(restockingFee),
           'returnReason': reason,
           'updatedAt': nowIso,
         };
@@ -611,6 +707,41 @@ class OrderRemoteDataSourceImpl implements OrderRemoteDataSource {
         }
 
         await matchedDoc.reference.update(updatePayload);
+
+        // Log retained restocking/return fee to Treasury Ledger so admin can audit who & which order it came from
+        if (restockingFee > 0) {
+          try {
+            final customerName = (orderData['shippingAddress'] is Map
+                    ? orderData['shippingAddress']['name']?.toString()
+                    : null) ??
+                orderData['customerName']?.toString() ??
+                'عميل';
+            final rawMethod = (orderData['paymentMethod'] ?? 'cash').toString().toLowerCase();
+            String channelCode = 'cash';
+            if (rawMethod.contains('card') || rawMethod.contains('visa')) {
+              channelCode = 'card';
+            } else if (rawMethod.contains('insta')) {
+              channelCode = 'instapay';
+            } else if (rawMethod.contains('voda') || rawMethod.contains('wallet')) {
+              channelCode = 'vodafone_cash';
+            }
+
+            await _firestore.collection('treasury_transactions').add({
+              'type': 'cash_in',
+              'channel': channelCode,
+              'amount': restockingFee,
+              'reason': 'رسوم إرجاع / خصم مستقطع — طلب #$cleanId (العميل: $customerName) • $reason',
+              'referenceNumber': cleanId,
+              'branchId': orderBranchId,
+              'branchName': orderData['branchName']?.toString() ?? '',
+              'performedBy': performedBy ?? 'Admin/Cashier',
+              'sourceType': 'restocking_fee',
+              'createdAt': Timestamp.now(),
+            });
+          } catch (e) {
+            debugPrint('Treasury restocking fee log error: $e');
+          }
+        }
 
         // 4. Send notification to customer
         _dispatchCustomerPush(

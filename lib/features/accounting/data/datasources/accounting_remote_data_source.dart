@@ -55,9 +55,19 @@ class AccountingRemoteDataSourceImpl implements AccountingRemoteDataSource {
           continue;
         }
 
-        final amount = (data['totalAmount'] as num?)?.toDouble() ??
+        final status = (data['status'] ?? '').toString().toLowerCase();
+        if (status == 'cancelled' || status == 'canceled') continue;
+
+        final rawAmount = (data['totalAmount'] as num?)?.toDouble() ??
             (data['totalPrice'] as num?)?.toDouble() ??
             0.0;
+        final refunded = (data['refundedAmount'] as num?)?.toDouble() ?? 0.0;
+        final restockingFee = (data['restockingFeeTotal'] as num?)?.toDouble() ?? 0.0;
+        // Subtract both refunded amount and retained restocking fee (which is
+        // recorded separately in treasury_transactions) so there is zero double-counting.
+        final amount = (rawAmount - refunded - restockingFee).clamp(0.0, rawAmount);
+        if (amount <= 0) continue;
+
         final method = (data['paymentMethod'] ?? 'cash').toString().toLowerCase();
 
         if (method.contains('card') || method.contains('visa') || method.contains('pos')) {
@@ -220,18 +230,35 @@ class AccountingRemoteDataSourceImpl implements AccountingRemoteDataSource {
       for (final doc in orderSnap.docs) {
         final data = doc.data();
         final status = (data['status'] ?? '').toString().toLowerCase();
-        if (status == 'cancelled' || status == 'returned') continue;
+        if (status == 'cancelled' || status == 'canceled') continue;
+
+        if (status == 'returned' || status == 'refunded') {
+          final totalAmount = (data['totalAmount'] as num?)?.toDouble() ??
+              (data['totalPrice'] as num?)?.toDouble() ??
+              0.0;
+          final refunded = (data['refundedAmount'] as num?)?.toDouble() ?? 0.0;
+          final explicitFee = (data['restockingFeeTotal'] as num?)?.toDouble() ?? 0.0;
+          final retainedFee = explicitFee > 0
+              ? explicitFee
+              : (totalAmount - refunded).clamp(0.0, totalAmount);
+          if (retainedFee > 0.01) {
+            netRevenue += retainedFee;
+          }
+          continue;
+        }
 
         ordersCount++;
         final totalAmount = (data['totalAmount'] as num?)?.toDouble() ??
             (data['totalPrice'] as num?)?.toDouble() ??
             0.0;
+        final refunded = (data['refundedAmount'] as num?)?.toDouble() ?? 0.0;
+        final effectiveOrderTotal = (totalAmount - refunded).clamp(0.0, totalAmount);
         final discountVal = (data['discount'] as num?)?.toDouble() ?? 0.0;
         final subTotal = (data['subTotal'] as num?)?.toDouble() ?? (totalAmount + discountVal);
 
         grossSales += subTotal;
         discounts += discountVal;
-        netRevenue += totalAmount;
+        netRevenue += effectiveOrderTotal;
 
         // Calculate COGS per item sold
         final items = data['items'];
@@ -368,6 +395,7 @@ class AccountingRemoteDataSourceImpl implements AccountingRemoteDataSource {
     int limit = 100,
     String? branchId,
   }) async {
+    final List<TreasuryTransactionModel> list = [];
     try {
       final snap = await _firestore
           .collection('treasury_transactions')
@@ -375,9 +403,9 @@ class AccountingRemoteDataSourceImpl implements AccountingRemoteDataSource {
           .limit(limit)
           .get();
 
-      return snap.docs
-          .map((doc) => TreasuryTransactionModel.fromJson(doc.data(), doc.id))
-          .toList();
+      list.addAll(
+        snap.docs.map((doc) => TreasuryTransactionModel.fromJson(doc.data(), doc.id)),
+      );
     } catch (e) {
       debugPrint('Firestore getTreasuryTransactions error: $e');
       try {
@@ -385,15 +413,86 @@ class AccountingRemoteDataSourceImpl implements AccountingRemoteDataSource {
             .collection('treasury_transactions')
             .limit(limit)
             .get();
-        final list = snap.docs
-            .map((doc) => TreasuryTransactionModel.fromJson(doc.data(), doc.id))
-            .toList();
-        list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-        return list;
-      } catch (_) {
-        return [];
-      }
+        list.addAll(
+          snap.docs.map((doc) => TreasuryTransactionModel.fromJson(doc.data(), doc.id)),
+        );
+      } catch (_) {}
     }
+
+    // Include any returned orders that retained a restocking/return fee
+    // (including legacy returns done before automatic treasury logging)
+    try {
+      final existingRefs = list
+          .where((t) => t.referenceNumber.isNotEmpty)
+          .map((t) => t.referenceNumber.replaceAll('#', '').trim())
+          .toSet();
+
+      final returnedOrdersSnap = await _firestore
+          .collection('Orders')
+          .where('status', whereIn: ['returned', 'partially_returned', 'refunded'])
+          .get();
+
+      for (final doc in returnedOrdersSnap.docs) {
+        final data = doc.data();
+        final cleanId = doc.id.replaceAll('#', '').trim();
+        if (existingRefs.contains(cleanId)) continue;
+
+        final totalAmount = (data['totalAmount'] as num?)?.toDouble() ??
+            (data['totalPrice'] as num?)?.toDouble() ??
+            0.0;
+        final refunded = (data['refundedAmount'] as num?)?.toDouble() ?? 0.0;
+        final explicitFee = (data['restockingFeeTotal'] as num?)?.toDouble() ?? 0.0;
+        final status = (data['status'] ?? '').toString().toLowerCase();
+
+        final double fee = explicitFee > 0
+            ? explicitFee
+            : (status == 'returned' || status == 'refunded'
+                ? (totalAmount - refunded)
+                : 0.0);
+
+        if (fee <= 0.01) continue;
+
+        final orderBranchId = data['branchId']?.toString() ?? '';
+        if (branchId != null &&
+            branchId.isNotEmpty &&
+            orderBranchId.isNotEmpty &&
+            orderBranchId != branchId) {
+          continue;
+        }
+
+        final customerName = (data['shippingAddress'] is Map
+                ? data['shippingAddress']['name']?.toString()
+                : null) ??
+            data['customerName']?.toString() ??
+            'عميل';
+        final returnReason = data['returnReason']?.toString() ?? 'رسوم إرجاع';
+        final rawDate = data['updatedAt'] ?? data['orderDate'];
+        DateTime txDate = DateTime.now();
+        if (rawDate is Timestamp) {
+          txDate = rawDate.toDate();
+        } else if (rawDate is String) {
+          txDate = DateTime.tryParse(rawDate) ?? DateTime.now();
+        }
+
+        list.add(TreasuryTransactionModel(
+          id: 'ret_fee_$cleanId',
+          type: TreasuryTransactionType.cashIn,
+          channel: PaymentChannelType.fromString(data['paymentMethod']?.toString()),
+          amount: fee,
+          reason: 'رسوم إرجاع / خصم مستقطع — طلب #$cleanId (العميل: $customerName) • $returnReason',
+          referenceNumber: cleanId,
+          branchId: orderBranchId,
+          branchName: data['branchName']?.toString() ?? '',
+          performedBy: data['cashierName']?.toString() ?? 'Admin/Cashier',
+          createdAt: txDate,
+        ));
+      }
+    } catch (e) {
+      debugPrint('Legacy return fee merge note: $e');
+    }
+
+    list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
   }
 
   @override

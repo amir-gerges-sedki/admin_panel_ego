@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../common/widgets/badges/status_chip.dart';
 import '../../../../common/widgets/dialogs/unified_modal_sheet.dart';
 import '../../../../core/constant/app_colors.dart';
@@ -9,9 +10,14 @@ import '../../../../core/helper/helper_fun.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../pos/data/models/pos_sale_model.dart';
 import '../../../pos/utils/pos_receipt_printer.dart';
+import '../../../products/data/models/product_model.dart';
+import '../../../products/presentation/cubit/product_cubit.dart';
+import '../../../settings/data/models/store_branch_model.dart';
+import '../../../settings/presentation/cubit/settings_cubit.dart';
 import '../../data/models/order_model.dart';
 import '../../utils/order_invoice_printer.dart';
 import '../../utils/order_share_helper.dart';
+import '../cubit/order_cubit.dart';
 import 'order_return_dialog.dart';
 import 'order_share_dialog.dart';
 import 'order_status_dispatcher.dart';
@@ -56,6 +62,10 @@ class OrderDetailsDrawer extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildStatusHeader(context, isDark),
+                    if (!order.isPosSale) ...[
+                      const SizedBox(height: AppSizes.sm + 2),
+                      _FulfillmentBranchCard(order: order),
+                    ],
                     if (order.isReturned || order.returnHistory.isNotEmpty) ...[
                       const SizedBox(height: AppSizes.sm + 2),
                       _buildReturnAuditBanner(context, isDark),
@@ -93,6 +103,10 @@ class OrderDetailsDrawer extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildStatusHeader(context, isDark),
+            if (!order.isPosSale) ...[
+              const SizedBox(height: AppSizes.sm + 2),
+              _FulfillmentBranchCard(order: order),
+            ],
             if (order.isReturned || order.returnHistory.isNotEmpty) ...[
               const SizedBox(height: AppSizes.sm + 2),
               _buildReturnAuditBanner(context, isDark),
@@ -637,6 +651,8 @@ class OrderDetailsDrawer extends StatelessWidget {
                               }).toList(),
                             ),
                           ],
+                          if (!order.isPosSale)
+                            _buildItemBranchStockRow(context, item, isDark),
                         ],
                       ),
                     ),
@@ -1027,6 +1043,57 @@ class OrderDetailsDrawer extends StatelessWidget {
     );
   }
 
+  Widget _buildItemBranchStockRow(BuildContext context, OrderItemModel item, bool isDark) {
+    final branches = _resolveActiveBranches(context);
+    final prodState = context.watch<ProductCubit>().state;
+    if (prodState is! ProductLoaded || branches.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final assignedBranchId = order.branchId.isNotEmpty ? order.branchId : 'main_branch';
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: branches.map((b) {
+          final qty = _getItemStockInBranch(item, prodState.products, b.id);
+          if (qty == null) return const SizedBox.shrink();
+          final isAssigned = b.id == assignedBranchId;
+          final hasEnough = qty >= item.quantity;
+          final Color chipColor = hasEnough ? AppColor.success : AppColor.warning;
+
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: isAssigned
+                  ? chipColor.withValues(alpha: 0.16)
+                  : (isDark ? AppColor.darkCard : AppColor.lightCard),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: isAssigned
+                    ? chipColor
+                    : (isDark ? AppColor.darkBorder : AppColor.lightBorder),
+                width: isAssigned ? 1.0 : 0.6,
+              ),
+            ),
+            child: Text(
+              '${b.name}: $qty',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: isAssigned ? FontWeight.w800 : FontWeight.w600,
+                color: hasEnough
+                    ? (isAssigned ? chipColor : (isDark ? AppColor.textSecondaryDark : AppColor.textSecondaryLight))
+                    : AppColor.error,
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   Widget _buildPriceRow(String label, String value, {bool isTotal = false, bool isFree = false, bool isDiscount = false}) {
     Color? color;
     if (isTotal) color = AppColor.primary;
@@ -1052,6 +1119,267 @@ class OrderDetailsDrawer extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+List<StoreBranchModel> _resolveActiveBranches(BuildContext context) {
+  try {
+    final settingsState = context.watch<SettingsCubit>().state;
+    if (settingsState is SettingsLoaded && settingsState.settings.branches.isNotEmpty) {
+      return settingsState.settings.branches;
+    }
+  } catch (_) {}
+  return const [
+    StoreBranchModel(
+      id: 'main_branch',
+      name: 'الفرع الرئيسي',
+      isPrimary: true,
+    ),
+  ];
+}
+
+int? _getItemStockInBranch(
+  OrderItemModel item,
+  List<ProductModel> products,
+  String branchId,
+) {
+  final product = products.where((p) => p.id == item.productId).firstOrNull;
+  if (product == null) return null;
+
+  if (product.isVariable && product.productVariations.isNotEmpty) {
+    ProductVariationModel? matchedVar;
+    if (item.sku.isNotEmpty) {
+      matchedVar = product.productVariations
+          .where((v) => v.sku.trim().toLowerCase() == item.sku.trim().toLowerCase())
+          .firstOrNull;
+    }
+    if (matchedVar == null && item.variationId.isNotEmpty) {
+      matchedVar = product.productVariations
+          .where((v) => v.id == item.variationId)
+          .firstOrNull;
+    }
+    if (matchedVar == null && item.selectedVariation.isNotEmpty) {
+      matchedVar = product.productVariations.where((v) {
+        for (final entry in item.selectedVariation.entries) {
+          final attrVal = v.attributeValues[entry.key] ??
+              v.attributeValues.entries
+                  .where((ae) => ae.key.toLowerCase() == entry.key.toLowerCase())
+                  .map((ae) => ae.value)
+                  .firstOrNull;
+          if (attrVal == null || attrVal.trim().toLowerCase() != entry.value.trim().toLowerCase()) {
+            return false;
+          }
+        }
+        return true;
+      }).firstOrNull;
+    }
+
+    if (matchedVar != null) {
+      return matchedVar.getStockForBranch(branchId);
+    }
+  }
+
+  return product.getStockForBranch(branchId);
+}
+
+class _FulfillmentBranchCard extends StatefulWidget {
+  final OrderModel order;
+
+  const _FulfillmentBranchCard({required this.order});
+
+  @override
+  State<_FulfillmentBranchCard> createState() => _FulfillmentBranchCardState();
+}
+
+class _FulfillmentBranchCardState extends State<_FulfillmentBranchCard> {
+  late String _selectedBranchId;
+  late String _assignedBranchId;
+  bool _isUpdating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _assignedBranchId = widget.order.branchId.isNotEmpty ? widget.order.branchId : 'main_branch';
+    _selectedBranchId = _assignedBranchId;
+  }
+
+  bool _isBranchFullyStocked(
+    List<ProductModel> products,
+    String branchId,
+  ) {
+    for (final item in widget.order.items) {
+      final qty = _getItemStockInBranch(item, products, branchId);
+      if (qty != null && qty < item.quantity) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _applyBranchAssignment(List<StoreBranchModel> branches) async {
+    final targetBranch = branches.where((b) => b.id == _selectedBranchId).firstOrNull;
+    if (targetBranch == null || _isUpdating) return;
+
+    setState(() => _isUpdating = true);
+    final success = await context.read<OrderCubit>().assignBranch(
+          orderId: widget.order.id,
+          branchId: targetBranch.id,
+          branchName: targetBranch.name,
+        );
+    if (!mounted) return;
+    setState(() {
+      _isUpdating = false;
+      if (success) {
+        _assignedBranchId = targetBranch.id;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = HelperFun.isDarkMode(context);
+    final branches = _resolveActiveBranches(context);
+    final prodState = context.watch<ProductCubit>().state;
+    final products = prodState is ProductLoaded ? prodState.products : const <ProductModel>[];
+
+    final effectiveSelectedId = branches.any((b) => b.id == _selectedBranchId)
+        ? _selectedBranchId
+        : branches.first.id;
+    final assignedBranch = branches.where((b) => b.id == _assignedBranchId).firstOrNull;
+    final assignedLabel = assignedBranch?.name ??
+        (widget.order.branchName.isNotEmpty ? widget.order.branchName : 'الفرع الرئيسي');
+    final hasPendingChange = effectiveSelectedId != _assignedBranchId;
+
+    return Container(
+      padding: const EdgeInsets.all(AppSizes.md),
+      decoration: BoxDecoration(
+        color: isDark ? AppColor.darkSubCard : AppColor.lightSubCard,
+        borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd),
+        border: Border.all(
+          color: const Color(0xFF06B6D4).withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.store_mall_directory_rounded, size: 17, color: Color(0xFF06B6D4)),
+                  SizedBox(width: 6),
+                  Text(
+                    'فرع التنفيذ والشحن',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF06B6D4).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(100),
+                ),
+                child: Text(
+                  'المُعيّن: $assignedLabel',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF06B6D4),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'اختر الفرع الذي سيخرج منه الطلب؛ سيتم نقل خصم المخزون تلقائياً إلى الفرع المختار.',
+            style: TextStyle(
+              fontSize: 11,
+              color: isDark ? AppColor.textSecondaryDark : AppColor.textSecondaryLight,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('fulfillment_branch_$effectiveSelectedId'),
+                  initialValue: effectiveSelectedId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  ),
+                  items: branches.map((b) {
+                    final allAvailable = products.isEmpty || _isBranchFullyStocked(products, b.id);
+                    return DropdownMenuItem<String>(
+                      value: b.id,
+                      child: Row(
+                        children: [
+                          Icon(
+                            allAvailable ? Icons.check_circle_rounded : Icons.warning_amber_rounded,
+                            size: 14,
+                            color: allAvailable ? AppColor.success : AppColor.warning,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              b.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          Text(
+                            allAvailable ? 'متاح' : 'نقص',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: allAvailable ? AppColor.success : AppColor.warning,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: _isUpdating
+                      ? null
+                      : (val) {
+                          if (val != null) {
+                            setState(() => _selectedBranchId = val);
+                          }
+                        },
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                onPressed: (!hasPendingChange || _isUpdating)
+                    ? null
+                    : () => _applyBranchAssignment(branches),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF06B6D4),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+                icon: _isUpdating
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.swap_horiz_rounded, size: 16),
+                label: Text(
+                  _isUpdating ? 'جاري التوجيه...' : 'تعيين الفرع',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

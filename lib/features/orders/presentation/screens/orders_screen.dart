@@ -176,37 +176,56 @@ class OrdersScreen extends StatelessWidget {
                           ),
                         ),
 
-                        // 2. Source / Channel Badge
+                        // 2. Source / Channel & Assigned Branch Badge
                         DataCell(
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-                            decoration: BoxDecoration(
-                              color: (isPos ? const Color(0xFF8B5CF6) : const Color(0xFF3B82F6)).withValues(alpha: 0.10),
-                              borderRadius: BorderRadius.circular(100),
-                              border: Border.all(
-                                color: (isPos ? const Color(0xFF8B5CF6) : const Color(0xFF3B82F6)).withValues(alpha: 0.20),
-                                width: 1,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  isPos ? Icons.storefront_rounded : Icons.phone_android_rounded,
-                                  size: 12,
-                                  color: isPos ? const Color(0xFF8B5CF6) : const Color(0xFF3B82F6),
+                          Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                                decoration: BoxDecoration(
+                                  color: (isPos ? const Color(0xFF8B5CF6) : const Color(0xFF3B82F6)).withValues(alpha: 0.10),
+                                  borderRadius: BorderRadius.circular(100),
+                                  border: Border.all(
+                                    color: (isPos ? const Color(0xFF8B5CF6) : const Color(0xFF3B82F6)).withValues(alpha: 0.20),
+                                    width: 1,
+                                  ),
                                 ),
-                                const SizedBox(width: 4),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      isPos ? Icons.storefront_rounded : Icons.phone_android_rounded,
+                                      size: 12,
+                                      color: isPos ? const Color(0xFF8B5CF6) : const Color(0xFF3B82F6),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      isPos ? 'كاشير الفرع' : 'تطبيق أونلاين',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: isPos ? const Color(0xFF8B5CF6) : const Color(0xFF3B82F6),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (o.branchName.isNotEmpty || !isPos) ...[
+                                const SizedBox(height: 3),
                                 Text(
-                                  isPos ? 'كاشير الفرع' : 'تطبيق أونلاين',
+                                  o.branchName.isNotEmpty ? o.branchName : 'الفرع الرئيسي',
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 10.5,
                                     fontWeight: FontWeight.w600,
-                                    color: isPos ? const Color(0xFF8B5CF6) : const Color(0xFF3B82F6),
+                                    color: isPos
+                                        ? (isDark ? AppColor.textMutedDark : AppColor.textMutedLight)
+                                        : const Color(0xFF06B6D4),
                                   ),
                                 ),
                               ],
-                            ),
+                            ],
                           ),
                         ),
 

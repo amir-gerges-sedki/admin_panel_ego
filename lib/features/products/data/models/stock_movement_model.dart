@@ -3,23 +3,50 @@ import 'package:equatable/equatable.dart';
 /// Supported types of stock movements in the ERP/Inventory system.
 enum StockMovementType {
   restock,
+  posSale,
+  onlineOrder,
   sale,
+  returnItem,
+  supplierReturn,
   damage,
+  expired,
+  lost,
   adjustment,
-  returnItem;
+  transferOut,
+  transferIn,
+  openingStock,
+  manualCorrection;
 
   String get displayName {
     switch (this) {
       case StockMovementType.restock:
-        return 'Restock / Inflow';
+        return 'Purchase / Stock In';
+      case StockMovementType.posSale:
+        return 'POS Sale / Stock Out';
+      case StockMovementType.onlineOrder:
+        return 'Online Order / Stock Out';
       case StockMovementType.sale:
         return 'Sale / Order';
-      case StockMovementType.damage:
-        return 'Damaged / Write-off';
-      case StockMovementType.adjustment:
-        return 'Inventory Adjustment';
       case StockMovementType.returnItem:
         return 'Customer Return';
+      case StockMovementType.supplierReturn:
+        return 'Supplier Return';
+      case StockMovementType.damage:
+        return 'Damaged / Write-off';
+      case StockMovementType.expired:
+        return 'Expired Product';
+      case StockMovementType.lost:
+        return 'Lost / Missing Stock';
+      case StockMovementType.adjustment:
+        return 'Stock Adjustment';
+      case StockMovementType.transferOut:
+        return 'Branch Transfer Out';
+      case StockMovementType.transferIn:
+        return 'Branch Transfer In';
+      case StockMovementType.openingStock:
+        return 'Opening Stock';
+      case StockMovementType.manualCorrection:
+        return 'Manual Correction';
     }
   }
 
@@ -27,14 +54,32 @@ enum StockMovementType {
     switch (this) {
       case StockMovementType.restock:
         return 'توريد وارد جديد';
+      case StockMovementType.posSale:
+        return 'بيع كاشير (صرف)';
+      case StockMovementType.onlineOrder:
+        return 'طلب أونلاين (صرف)';
       case StockMovementType.sale:
         return 'صرف مبيعات طلبية';
-      case StockMovementType.damage:
-        return 'تسجيل تالف / هالك';
-      case StockMovementType.adjustment:
-        return 'تسوية جردية';
       case StockMovementType.returnItem:
         return 'مرتجع من عميل';
+      case StockMovementType.supplierReturn:
+        return 'مرتجع إلى مورد';
+      case StockMovementType.damage:
+        return 'تسجيل تالف / هالك';
+      case StockMovementType.expired:
+        return 'منتهي الصلاحية';
+      case StockMovementType.lost:
+        return 'عجز / مفقود';
+      case StockMovementType.adjustment:
+        return 'تسوية جردية';
+      case StockMovementType.transferOut:
+        return 'تحويل صادر لفرع';
+      case StockMovementType.transferIn:
+        return 'تحويل وارد من فرع';
+      case StockMovementType.openingStock:
+        return 'رصيد افتتاحي';
+      case StockMovementType.manualCorrection:
+        return 'تعديل يدوي';
     }
   }
 
@@ -46,17 +91,43 @@ enum StockMovementType {
       case 'inflow':
       case 'purchase':
         return StockMovementType.restock;
+      case 'possale':
+      case 'pos_sale':
+        return StockMovementType.posSale;
+      case 'onlineorder':
+      case 'online_order':
+        return StockMovementType.onlineOrder;
       case 'sale':
       case 'order':
         return StockMovementType.sale;
-      case 'damage':
-      case 'damaged':
-      case 'waste':
-        return StockMovementType.damage;
       case 'return':
       case 'returnitem':
       case 'returned':
         return StockMovementType.returnItem;
+      case 'supplierreturn':
+      case 'supplier_return':
+        return StockMovementType.supplierReturn;
+      case 'damage':
+      case 'damaged':
+      case 'waste':
+        return StockMovementType.damage;
+      case 'expired':
+        return StockMovementType.expired;
+      case 'lost':
+      case 'missing':
+        return StockMovementType.lost;
+      case 'transferout':
+      case 'transfer_out':
+        return StockMovementType.transferOut;
+      case 'transferin':
+      case 'transfer_in':
+        return StockMovementType.transferIn;
+      case 'openingstock':
+      case 'opening_stock':
+        return StockMovementType.openingStock;
+      case 'manualcorrection':
+      case 'manual_correction':
+        return StockMovementType.manualCorrection;
       case 'adjustment':
       default:
         return StockMovementType.adjustment;
@@ -109,9 +180,19 @@ class StockMovementModel extends Equatable {
   });
 
   bool get isInflow =>
-      type == StockMovementType.restock || type == StockMovementType.returnItem;
+      type == StockMovementType.restock ||
+      type == StockMovementType.returnItem ||
+      type == StockMovementType.transferIn ||
+      type == StockMovementType.openingStock;
   bool get isOutflow =>
-      type == StockMovementType.sale || type == StockMovementType.damage;
+      type == StockMovementType.sale ||
+      type == StockMovementType.posSale ||
+      type == StockMovementType.onlineOrder ||
+      type == StockMovementType.damage ||
+      type == StockMovementType.expired ||
+      type == StockMovementType.lost ||
+      type == StockMovementType.supplierReturn ||
+      type == StockMovementType.transferOut;
 
   factory StockMovementModel.fromJson(Map<String, dynamic> json) {
     final rawAttrs = json['variationAttributes'] ?? {};

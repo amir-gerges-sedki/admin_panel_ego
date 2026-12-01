@@ -10,6 +10,7 @@ class InventoryAuditItemModel extends Equatable {
   final int systemQuantity;
   final int physicalQuantity;
   final double unitCost;
+  final String varianceReason;
   final String notes;
 
   const InventoryAuditItemModel({
@@ -20,6 +21,7 @@ class InventoryAuditItemModel extends Equatable {
     required this.systemQuantity,
     required this.physicalQuantity,
     this.unitCost = 0.0,
+    this.varianceReason = '',
     this.notes = '',
   });
 
@@ -100,7 +102,10 @@ class InventoryAuditModel extends Equatable {
   final String branchName;
   final DateTime auditDate;
   final String auditedBy;
-  final String status; // 'draft' or 'completed'
+  final String status; // 'draft', 'pending_review', 'approved', 'completed'
+  final bool isBlindCount;
+  final String approvalStatus;
+  final String approvedBy;
   final List<InventoryAuditItemModel> items;
   final String notes;
   final DateTime? completedAt;
@@ -114,6 +119,9 @@ class InventoryAuditModel extends Equatable {
     required this.auditDate,
     required this.auditedBy,
     this.status = 'draft',
+    this.isBlindCount = false,
+    this.approvalStatus = 'pending',
+    this.approvedBy = '',
     this.items = const [],
     this.notes = '',
     this.completedAt,
@@ -121,6 +129,7 @@ class InventoryAuditModel extends Equatable {
   });
 
   bool get isCompleted => status == 'completed';
+  bool get isLocked => isCompleted && approvalStatus == 'approved';
 
   int get totalSystemUnits => items.fold<int>(0, (prev, i) => prev + i.systemQuantity);
   int get totalCountedUnits => items.fold<int>(0, (prev, i) => prev + i.physicalQuantity);

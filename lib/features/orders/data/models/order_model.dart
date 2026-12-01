@@ -1283,6 +1283,75 @@ class OrderModel extends Equatable {
   /// Returns true if only a subset of items was returned
   bool get hasPartialReturn => returnHistory.isNotEmpty && status.toLowerCase() != 'returned';
 
+  /// Total restocking/return fees retained across all returns on this order
+  double get restockingFeeTotal {
+    final stored = (rawDocData['restockingFeeTotal'] as num?)?.toDouble();
+    if (stored != null && stored > 0) return stored;
+    double sum = 0.0;
+    for (final ret in returnHistory) {
+      sum += (ret['restockingFee'] as num?)?.toDouble() ?? 0.0;
+    }
+    return sum;
+  }
+
+  /// Calculates how many units of `items[index]` have already been returned
+  int alreadyReturnedQtyForItem(int index) {
+    if (index < 0 || index >= items.length) return 0;
+    if (status.toLowerCase() == 'returned' || status.toLowerCase() == 'refunded') {
+      return items[index].quantity;
+    }
+    final item = items[index];
+    int returned = 0;
+    for (final ret in returnHistory) {
+      final retItems = ret['items'];
+      if (retItems is! List) continue;
+      for (final rItem in retItems) {
+        if (rItem is! Map) continue;
+        final rProdId = (rItem['productId'] ?? '').toString().trim();
+        final rTitle = (rItem['title'] ?? '').toString().trim();
+        final rVarRaw = rItem['selectedVariation'];
+        final Map<String, String> rVar = rVarRaw is Map
+            ? rVarRaw.map((k, v) => MapEntry(k.toString(), v.toString()))
+            : {};
+
+        final bool prodMatch = item.productId.isNotEmpty && rProdId.isNotEmpty
+            ? rProdId == item.productId
+            : rTitle == item.formattedTitleWithBrand || rTitle == item.title;
+        if (!prodMatch) continue;
+
+        if (item.selectedVariation.isNotEmpty || rVar.isNotEmpty) {
+          if (item.selectedVariation.length != rVar.length) continue;
+          bool varMatch = true;
+          for (final entry in item.selectedVariation.entries) {
+            if (rVar[entry.key] != entry.value) {
+              varMatch = false;
+              break;
+            }
+          }
+          if (!varMatch) continue;
+        }
+
+        returned += (rItem['quantity'] as num?)?.toInt() ?? 0;
+      }
+    }
+    return returned.clamp(0, item.quantity);
+  }
+
+  /// Calculates remaining returnable quantity for `items[index]`
+  int remainingReturnableQtyForItem(int index) {
+    if (index < 0 || index >= items.length) return 0;
+    return (items[index].quantity - alreadyReturnedQtyForItem(index))
+        .clamp(0, items[index].quantity);
+  }
+
+  /// Whether at least one unit across all items can still be returned
+  bool get hasAnyReturnableItems {
+    for (int i = 0; i < items.length; i++) {
+      if (remainingReturnableQtyForItem(i) > 0) return true;
+    }
+    return false;
+  }
+
   /// Human readable cashier name if this is an in-store transaction
   String get cashierName => rawDocData['cashierName']?.toString() ?? '';
 

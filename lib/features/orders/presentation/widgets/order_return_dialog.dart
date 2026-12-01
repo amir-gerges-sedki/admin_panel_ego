@@ -61,58 +61,13 @@ class _OrderReturnDialogState extends State<OrderReturnDialog> {
     _recalculateDefaultRefund();
   }
 
-  int _alreadyReturnedQtyFor(int index) {
-    if (widget.order.isReturned) {
-      return widget.order.items[index].quantity;
-    }
-    final item = widget.order.items[index];
-    int returned = 0;
-    for (final ret in widget.order.returnHistory) {
-      final retItems = ret['items'];
-      if (retItems is! List) continue;
-      for (final rItem in retItems) {
-        if (rItem is! Map) continue;
-        final rProdId = (rItem['productId'] ?? '').toString().trim();
-        final rTitle = (rItem['title'] ?? '').toString().trim();
-        final rVarRaw = rItem['selectedVariation'];
-        final Map<String, String> rVar = rVarRaw is Map
-            ? rVarRaw.map((k, v) => MapEntry(k.toString(), v.toString()))
-            : {};
+  int _alreadyReturnedQtyFor(int index) =>
+      widget.order.alreadyReturnedQtyForItem(index);
 
-        final bool prodMatch = item.productId.isNotEmpty && rProdId.isNotEmpty
-            ? rProdId == item.productId
-            : rTitle == item.formattedTitleWithBrand || rTitle == item.title;
-        if (!prodMatch) continue;
+  int _remainingQtyFor(int index) =>
+      widget.order.remainingReturnableQtyForItem(index);
 
-        if (item.selectedVariation.isNotEmpty || rVar.isNotEmpty) {
-          if (item.selectedVariation.length != rVar.length) continue;
-          bool varMatch = true;
-          for (final entry in item.selectedVariation.entries) {
-            if (rVar[entry.key] != entry.value) {
-              varMatch = false;
-              break;
-            }
-          }
-          if (!varMatch) continue;
-        }
-
-        returned += (rItem['quantity'] as num?)?.toInt() ?? 0;
-      }
-    }
-    return returned.clamp(0, item.quantity);
-  }
-
-  int _remainingQtyFor(int index) {
-    final item = widget.order.items[index];
-    return (item.quantity - _alreadyReturnedQtyFor(index)).clamp(0, item.quantity);
-  }
-
-  bool get _hasAnyReturnableItems {
-    for (int i = 0; i < widget.order.items.length; i++) {
-      if (_remainingQtyFor(i) > 0) return true;
-    }
-    return false;
-  }
+  bool get _hasAnyReturnableItems => widget.order.hasAnyReturnableItems;
 
   @override
   void dispose() {

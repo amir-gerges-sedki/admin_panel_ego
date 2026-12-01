@@ -9,14 +9,28 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/services/firebase_service.dart';
 import '../../../orders/data/models/order_model.dart';
 import '../../../orders/data/repositories/order_repository.dart';
+import '../../../accounting/presentation/cubit/accounting_cubit.dart';
+import '../../../dashboard/presentation/cubit/dashboard_cubit.dart';
 import '../../utils/pos_receipt_printer.dart';
 import '../cubit/pos_cubit.dart';
 import '../cubit/shift_cubit.dart';
+import 'open_shift_dialog.dart';
 
 class PosReturnDialog extends StatefulWidget {
   const PosReturnDialog({super.key});
 
-  static Future<void> show(BuildContext context) {
+  static Future<void> show(BuildContext context) async {
+    final activeShift = context.read<ShiftCubit>().state.activeShift;
+    if (activeShift == null) {
+      HelperFun.warningSnackbar(
+        title: 'يجب فتح وردية أولاً',
+        message: 'لا يمكن تسجيل مرتجع كاشير قبل فتح وردية مفعلة.',
+      );
+      await OpenShiftDialog.show(context);
+      return;
+    }
+
+    if (!context.mounted) return;
     return showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -141,10 +155,12 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
         setState(() {
           _matchedOrder = order;
           _selectedItems = {
-            for (int i = 0; i < order.items.length; i++) i: true,
+            for (int i = 0; i < order.items.length; i++)
+              i: order.remainingReturnableQtyForItem(i) > 0,
           };
           _returnQuantities = {
-            for (int i = 0; i < order.items.length; i++) i: order.items[i].quantity,
+            for (int i = 0; i < order.items.length; i++)
+              i: order.remainingReturnableQtyForItem(i),
           };
           _recalculateDefaultRefund();
         });
@@ -182,8 +198,10 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
   bool _isFullReturn() {
     if (_matchedOrder == null) return false;
     for (int i = 0; i < _matchedOrder!.items.length; i++) {
+      final remaining = _matchedOrder!.remainingReturnableQtyForItem(i);
+      if (remaining <= 0) continue;
       if (_selectedItems[i] != true) return false;
-      if ((_returnQuantities[i] ?? 0) < _matchedOrder!.items[i].quantity) return false;
+      if ((_returnQuantities[i] ?? 0) < remaining) return false;
     }
     return true;
   }
@@ -191,7 +209,26 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
   Future<void> _submitPosReturn() async {
     if (_matchedOrder == null) return;
 
-    final selectedIndices = _selectedItems.entries.where((e) => e.value).map((e) => e.key).toList();
+    if (context.read<ShiftCubit>().state.activeShift == null) {
+      HelperFun.errorSnackbar(
+        title: 'لا توجد وردية مفعلة',
+        message: 'يرجى فتح وردية كاشير أولاً لإتمام المرتجع.',
+      );
+      return;
+    }
+
+    if (!_matchedOrder!.hasAnyReturnableItems) {
+      HelperFun.warningSnackbar(
+        title: 'alert'.tr,
+        message: 'تم إرجاع كافة أصناف هذه الفاتورة بالكامل مسبقاً.',
+      );
+      return;
+    }
+
+    final selectedIndices = _selectedItems.entries
+        .where((e) => e.value && (_returnQuantities[e.key] ?? 0) > 0)
+        .map((e) => e.key)
+        .toList();
     if (selectedIndices.isEmpty) {
       HelperFun.errorSnackbar(
         title: 'alert'.tr,
@@ -241,6 +278,12 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
               amount: refundAmount,
               paymentMethod: _refundPaymentMethod,
             );
+        try {
+          context.read<AccountingCubit>().loadAccountingData();
+        } catch (_) {}
+        try {
+          context.read<DashboardCubit>().refreshDashboard();
+        } catch (_) {}
       }
 
       // Print thermal return receipt if requested
@@ -472,6 +515,28 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
                         const SizedBox(height: AppSizes.md),
 
                         // Selectable Items
+                        if (!_matchedOrder!.hasAnyReturnableItems)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColor.warning.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: AppColor.warning.withValues(alpha: 0.4)),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.info_outline_rounded, color: AppColor.warning, size: 18),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'تم إرجاع كافة أصناف هذه الفاتورة بالكامل مسبقاً.',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColor.warning),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         Text(
                           'select_items_quantities_to_return'.tr,
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
@@ -485,8 +550,11 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
                           separatorBuilder: (_, _) => const SizedBox(height: 8),
                           itemBuilder: (context, index) {
                             final item = _matchedOrder!.items[index];
-                            final isSelected = _selectedItems[index] == true;
-                            final currentQty = _returnQuantities[index] ?? item.quantity;
+                            final alreadyReturned = _matchedOrder!.alreadyReturnedQtyForItem(index);
+                            final remainingQty = _matchedOrder!.remainingReturnableQtyForItem(index);
+                            final isExhausted = remainingQty <= 0;
+                            final isSelected = !isExhausted && (_selectedItems[index] == true);
+                            final currentQty = (_returnQuantities[index] ?? remainingQty).clamp(0, remainingQty);
 
                             return Container(
                               padding: const EdgeInsets.all(10),
@@ -506,12 +574,14 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
                                   Checkbox(
                                     value: isSelected,
                                     activeColor: const Color(0xFFF97316),
-                                    onChanged: (val) {
-                                      setState(() {
-                                        _selectedItems[index] = val ?? false;
-                                        _recalculateDefaultRefund();
-                                      });
-                                    },
+                                    onChanged: isExhausted
+                                        ? null
+                                        : (val) {
+                                            setState(() {
+                                              _selectedItems[index] = val ?? false;
+                                              _recalculateDefaultRefund();
+                                            });
+                                          },
                                   ),
                                   const SizedBox(width: 6),
                                   Expanded(
@@ -539,6 +609,17 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
                                           }),
                                           style: const TextStyle(fontSize: 11, color: AppColor.primary, fontWeight: FontWeight.w600),
                                         ),
+                                        if (alreadyReturned > 0)
+                                          Text(
+                                            isExhausted
+                                                ? 'تم إرجاع الكمية بالكامل ($alreadyReturned / ${item.quantity})'
+                                                : 'تم إرجاع $alreadyReturned مسبقاً • المتاح للإرجاع: $remainingQty',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isExhausted ? AppColor.error : AppColor.warning,
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ),
@@ -576,7 +657,7 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
                                             icon: const Icon(Icons.add_rounded, size: 16),
                                             padding: EdgeInsets.zero,
                                             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                            onPressed: currentQty < item.quantity
+                                            onPressed: currentQty < remainingQty
                                                 ? () {
                                                     setState(() {
                                                       _returnQuantities[index] = currentQty + 1;
@@ -653,6 +734,7 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
                                   const SizedBox(height: 4),
                                   TextField(
                                     controller: _refundAmountController,
+                                    onChanged: (_) => setState(() {}),
                                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFFF97316)),
                                     decoration: InputDecoration(
@@ -662,6 +744,33 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
                                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                                       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                     ),
+                                  ),
+                                  Builder(
+                                    builder: (context) {
+                                      final selectedVal = _calculateSelectedTotal();
+                                      final enteredRefund = double.tryParse(_refundAmountController.text.trim()) ?? selectedVal;
+                                      final fee = selectedVal - enteredRefund;
+                                      if (fee <= 0.01) return const SizedBox.shrink();
+                                      return Padding(
+                                        padding: const EdgeInsets.only(top: 5),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.3)),
+                                          ),
+                                          child: Text(
+                                            'رسوم إرجاع / خصم مستقطع: ${AppFormatters.formatEGP(fee)}',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF10B981),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
                                   ),
                                   const SizedBox(height: 6),
                                   DropdownButtonFormField<String>(
@@ -744,7 +853,7 @@ class _PosReturnDialogState extends State<PosReturnDialog> {
                         ),
                         const SizedBox(width: 8),
                         ElevatedButton.icon(
-                          onPressed: _isSubmitting ? null : _submitPosReturn,
+                          onPressed: (_isSubmitting || !_matchedOrder!.hasAnyReturnableItems) ? null : _submitPosReturn,
                           icon: _isSubmitting
                               ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                               : const Icon(Icons.check_circle_rounded, size: 16),

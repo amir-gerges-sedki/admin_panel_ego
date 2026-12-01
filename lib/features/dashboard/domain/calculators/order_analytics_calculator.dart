@@ -166,6 +166,13 @@ class OrderAnalyticsCalculator {
     );
   }
 
+  double _retainedReturnFee(OrderModel order) {
+    if (order.restockingFeeTotal > 0) return order.restockingFeeTotal;
+    if (order.refundedAmount <= 0) return 0.0;
+    final productGross = (order.totalAmount - order.shippingCost).clamp(0.0, order.totalAmount);
+    return (productGross - order.refundedAmount).clamp(0.0, productGross);
+  }
+
   ChannelFinancialMetrics _calculateChannelMetrics(
     List<OrderModel> channelOrders,
     List<ProductModel> products,
@@ -192,10 +199,14 @@ class OrderAnalyticsCalculator {
         continue;
       }
 
-      // Fully returned orders contribute 0 revenue and 0 cost
+      // Fully returned orders contribute 0 product cost, plus any retained restocking fee as profit
       if (isFullReturned) {
         totalRefunded += order.refundedAmount > 0 ? order.refundedAmount : order.totalAmount;
         returnedCount++;
+        final retainedFee = _retainedReturnFee(order);
+        if (retainedFee > 0.01) {
+          revenue += retainedFee;
+        }
         continue;
       }
 
@@ -291,18 +302,22 @@ class OrderAnalyticsCalculator {
             status == 'مرتجع' ||
             (o.refundedAmount >= o.totalAmount && o.totalAmount > 0);
 
-        if (isCancelled || isFullReturned) continue;
+        if (isCancelled) continue;
 
-        final isDelivered = status == 'delivered' ||
-            status == 'completed' ||
-            status == 'تم التسليم' ||
-            status == 'partially_returned' ||
-            o.isPosSale;
-
-        if (!isDelivered) continue;
-
-        final productGross = (o.totalAmount - o.shippingCost).clamp(0.0, o.totalAmount);
-        final netOrderRev = (productGross - o.refundedAmount).clamp(0.0, double.infinity);
+        double netOrderRev = 0.0;
+        if (isFullReturned) {
+          netOrderRev = _retainedReturnFee(o);
+          if (netOrderRev <= 0.01) continue;
+        } else {
+          final isDelivered = status == 'delivered' ||
+              status == 'completed' ||
+              status == 'تم التسليم' ||
+              status == 'partially_returned' ||
+              o.isPosSale;
+          if (!isDelivered) continue;
+          final productGross = (o.totalAmount - o.shippingCost).clamp(0.0, o.totalAmount);
+          netOrderRev = (productGross - o.refundedAmount).clamp(0.0, double.infinity);
+        }
         final blockHour = (o.orderDate.hour ~/ 4) * 4;
         final label = '${blockHour.toString().padLeft(2, '0')}:00';
         if (pointsMap.containsKey(label)) {
@@ -335,18 +350,22 @@ class OrderAnalyticsCalculator {
             status == 'مرتجع' ||
             (order.refundedAmount >= order.totalAmount && order.totalAmount > 0);
 
-        if (isCancelled || isFullReturned) continue;
+        if (isCancelled) continue;
 
-        final isDelivered = status == 'delivered' ||
-            status == 'completed' ||
-            status == 'تم التسليم' ||
-            status == 'partially_returned' ||
-            order.isPosSale;
-
-        if (!isDelivered) continue;
-
-        final productGross = (order.totalAmount - order.shippingCost).clamp(0.0, order.totalAmount);
-        final netOrderRev = (productGross - order.refundedAmount).clamp(0.0, double.infinity);
+        double netOrderRev = 0.0;
+        if (isFullReturned) {
+          netOrderRev = _retainedReturnFee(order);
+          if (netOrderRev <= 0.01) continue;
+        } else {
+          final isDelivered = status == 'delivered' ||
+              status == 'completed' ||
+              status == 'تم التسليم' ||
+              status == 'partially_returned' ||
+              order.isPosSale;
+          if (!isDelivered) continue;
+          final productGross = (order.totalAmount - order.shippingCost).clamp(0.0, order.totalAmount);
+          netOrderRev = (productGross - order.refundedAmount).clamp(0.0, double.infinity);
+        }
 
         // Find matching day bucket
         final orderDayStr = DateFormat('E d/M').format(order.orderDate);
