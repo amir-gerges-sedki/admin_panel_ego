@@ -133,6 +133,7 @@ class EgoAdminApp extends StatelessWidget {
                   theme: AppTheme.lightTheme,
                   darkTheme: AppTheme.darkTheme,
                   themeMode: themeState.themeMode,
+                  themeAnimationDuration: Duration.zero,
                   locale: localeState.locale,
                   supportedLocales: const [
                     Locale('ar'),

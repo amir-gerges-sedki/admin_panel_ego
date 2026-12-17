@@ -8,7 +8,9 @@ class AppTheme {
   AppTheme._();
 
   // Dark Theme (Default)
-  static ThemeData get darkTheme {
+  static final ThemeData darkTheme = _buildDarkTheme();
+
+  static ThemeData _buildDarkTheme() {
     final baseTextTheme = GoogleFonts.urbanistTextTheme(ThemeData.dark().textTheme);
 
     return ThemeData(
@@ -144,7 +146,9 @@ class AppTheme {
   }
 
   // Light Theme
-  static ThemeData get lightTheme {
+  static final ThemeData lightTheme = _buildLightTheme();
+
+  static ThemeData _buildLightTheme() {
     final baseTextTheme = GoogleFonts.urbanistTextTheme(ThemeData.light().textTheme);
 
     return ThemeData(

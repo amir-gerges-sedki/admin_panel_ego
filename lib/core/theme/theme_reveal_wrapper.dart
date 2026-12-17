@@ -15,7 +15,7 @@ class ThemeRevealWrapper extends StatefulWidget {
   const ThemeRevealWrapper({
     super.key,
     required this.child,
-    this.duration = const Duration(milliseconds: 750),
+    this.duration = const Duration(milliseconds: 650),
   });
 
   static Future<void> toggleTheme(
@@ -55,7 +55,7 @@ class _ThemeRevealWrapperState extends State<ThemeRevealWrapper>
     );
     _animation = CurvedAnimation(
       parent: _controller,
-      curve: Curves.easeOutCubic,
+      curve: Curves.easeInOutCubic,
     );
     _controller.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
@@ -100,12 +100,11 @@ class _ThemeRevealWrapperState extends State<ThemeRevealWrapper>
       // Switch theme underneath the captured old-theme snapshot
       themeCubit.toggleTheme();
 
-      // Wait for the new theme frame to render, then calmly expand the reveal circle
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _isAnimating) {
-          _controller.forward(from: 0.0);
-        }
-      });
+      // Ensure the new theme frame is painted underneath before expanding the circle
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && _isAnimating) {
+        _controller.forward(from: 0.0);
+      }
     } catch (e) {
       debugPrint('ThemeRevealWrapper snapshot fallback: $e');
       await _runFallbackWave(themeCubit, switchingToDark, origin);
@@ -187,6 +186,7 @@ class _ThemeRevealWrapperState extends State<ThemeRevealWrapper>
                         child: RawImage(
                           image: _capturedImage,
                           fit: BoxFit.fill,
+                          filterQuality: FilterQuality.medium,
                           width: size.width,
                           height: size.height,
                         ),
