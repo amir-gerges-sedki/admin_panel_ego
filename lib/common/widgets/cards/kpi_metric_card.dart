@@ -4,14 +4,14 @@ import '../../../core/constant/app_colors.dart';
 import '../../../core/constant/app_sizes.dart';
 import '../../../core/helper/helper_fun.dart';
 
-/// Compact KPI Metric Card with cleaner layout
+/// Minimalist, calm KPI Metric Card without decorative icons or loud colors.
 class KpiMetricCard extends StatefulWidget {
   final String title;
   final String value;
   final String delta;
   final bool isPositive;
-  final IconData icon;
-  final Color accentColor;
+  final IconData? icon;
+  final Color? accentColor;
   final List<double>? sparklineData;
 
   const KpiMetricCard({
@@ -20,8 +20,8 @@ class KpiMetricCard extends StatefulWidget {
     required this.value,
     required this.delta,
     this.isPositive = true,
-    required this.icon,
-    this.accentColor = AppColor.primary,
+    this.icon,
+    this.accentColor,
     this.sparklineData,
   });
 
@@ -52,26 +52,38 @@ class _KpiMetricCardState extends State<KpiMetricCard> {
       }
     }
 
+    final borderColor = _isHovered
+        ? (isDark
+            ? Colors.white.withValues(alpha: 0.18)
+            : Colors.black.withValues(alpha: 0.15))
+        : (isDark ? AppColor.darkBorder : AppColor.lightBorder);
+
+    final mutedColor =
+        isDark ? AppColor.textSecondaryDark : AppColor.textSecondaryLight;
+    final lineColor = isDark
+        ? Colors.white.withValues(alpha: 0.35)
+        : Colors.black.withValues(alpha: 0.28);
+
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        transform: Matrix4.translationValues(0, _isHovered ? -2 : 0, 0),
-        padding: const EdgeInsets.all(AppSizes.md),
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSizes.md,
+          vertical: AppSizes.md,
+        ),
         decoration: BoxDecoration(
           color: isDark ? AppColor.darkCard : AppColor.lightCard,
           borderRadius: BorderRadius.circular(AppSizes.cardRadiusMd),
-          border: Border.all(
-            color: _isHovered
-                ? widget.accentColor.withValues(alpha: 0.3)
-                : (isDark ? AppColor.darkBorder : AppColor.lightBorder),
-          ),
+          border: Border.all(color: borderColor),
           boxShadow: isDark
               ? null
               : [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: _isHovered ? 0.04 : 0.015),
+                    color: Colors.black.withValues(
+                      alpha: _isHovered ? 0.035 : 0.015,
+                    ),
                     blurRadius: _isHovered ? 8 : 3,
                     offset: const Offset(0, 1),
                   ),
@@ -81,68 +93,51 @@ class _KpiMetricCardState extends State<KpiMetricCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            // Header Row: Icon + Delta
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: widget.accentColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(AppSizes.borderRadiusMd),
-                  ),
-                  child: Icon(widget.icon, color: widget.accentColor, size: 20),
-                ),
-                // Compact delta indicator
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      widget.isPositive ? Icons.trending_up_rounded : Icons.trending_down_rounded,
-                      color: widget.isPositive ? AppColor.success : AppColor.error,
-                      size: 14,
-                    ),
-                    const SizedBox(width: 3),
-                    Text(
-                      widget.delta,
-                      style: TextStyle(
-                        color: widget.isPositive ? AppColor.success : AppColor.error,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSizes.sm + 2),
-
-            // Value
-            Text(
-              widget.value,
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: isDark ? AppColor.textPrimaryDark : AppColor.textPrimaryLight,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: 2),
-
             // Title
             Text(
               widget.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
-                color: isDark ? AppColor.textSecondaryDark : AppColor.textSecondaryLight,
+                color: mutedColor,
               ),
             ),
             const SizedBox(height: AppSizes.sm),
 
-            // Mini Sparkline — compact (only on hover or always visible if data exists)
+            // Value
+            Text(
+              widget.value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                color: isDark
+                    ? AppColor.textPrimaryDark
+                    : AppColor.textPrimaryLight,
+                letterSpacing: -0.5,
+              ),
+            ),
+            const SizedBox(height: 6),
+
+            // Calm neutral delta label (no icon, no loud red/green)
+            Text(
+              widget.delta,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: mutedColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: AppSizes.sm),
+
+            // Subtle monochrome sparkline
             SizedBox(
-              height: 30,
+              height: 24,
               child: hasSparkline
                   ? LineChart(
                       LineChartData(
@@ -163,13 +158,13 @@ class _KpiMetricCardState extends State<KpiMetricCard> {
                                 .toList(),
                             isCurved: true,
                             curveSmoothness: 0.35,
-                            color: widget.accentColor,
-                            barWidth: 1.5,
+                            color: lineColor,
+                            barWidth: 1.4,
                             isStrokeCapRound: true,
                             dotData: const FlDotData(show: false),
                             belowBarData: BarAreaData(
                               show: true,
-                              color: widget.accentColor.withValues(alpha: 0.08),
+                              color: lineColor.withValues(alpha: 0.08),
                             ),
                           ),
                         ],

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../../../common/widgets/cards/kpi_metric_card.dart';
-import '../../../../core/constant/app_colors.dart';
 import '../../../../core/constant/app_sizes.dart';
 import '../../../../core/formatters/formatters.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -27,8 +26,6 @@ class DashboardKpiGrid extends StatelessWidget {
         value: AppFormatters.formatCompactEGP(analytics.totalRevenue),
         delta: analytics.totalRevenue > 0 ? 'kpi_status_active'.tr : AppFormatters.formatCompactEGP(0),
         isPositive: true,
-        icon: Icons.account_balance_wallet_outlined,
-        accentColor: AppColor.primary,
         sparklineData: revenueSparkline.any((v) => v > 0) ? revenueSparkline : null,
       ),
       KpiMetricCard(
@@ -36,8 +33,6 @@ class DashboardKpiGrid extends StatelessWidget {
         value: AppFormatters.formatCompactEGP((analytics.totalExpenses as num?)?.toDouble() ?? 0.0),
         delta: ((analytics.totalExpenses as num?)?.toDouble() ?? 0.0) > 0 ? 'kpi_status_opex'.tr : AppFormatters.formatCompactEGP(0),
         isPositive: false,
-        icon: Icons.receipt_long_rounded,
-        accentColor: const Color(0xFFF59E0B),
       ),
       KpiMetricCard(
         title: 'kpi_net_profit'.tr,
@@ -46,8 +41,6 @@ class DashboardKpiGrid extends StatelessWidget {
             ? '${analytics.profitMargin.toStringAsFixed(1)}% ${"profit_margin".tr}'
             : '0.0%',
         isPositive: analytics.netProfit >= 0,
-        icon: Icons.trending_up_rounded,
-        accentColor: const Color(0xFF10B981),
       ),
       KpiMetricCard(
         title: 'kpi_supplier_payables'.tr,
@@ -56,18 +49,12 @@ class DashboardKpiGrid extends StatelessWidget {
             ? '${AppFormatters.formatCompactEGP(analytics.totalSupplierBalanceDue)} ${"kpi_status_due".tr}'
             : 'kpi_status_settled'.tr,
         isPositive: analytics.totalSupplierBalanceDue == 0,
-        icon: Icons.business_center_rounded,
-        accentColor: analytics.totalSupplierBalanceDue > 0
-            ? const Color(0xFFEF4444)
-            : const Color(0xFF10B981),
       ),
       KpiMetricCard(
         title: 'kpi_today_orders'.tr,
         value: 'kpi_orders_count_badge'.trParams({'count': analytics.todayOrders.toString()}),
         delta: 'kpi_orders_count_today'.trParams({'count': analytics.todayOrders.toString()}),
         isPositive: analytics.todayOrders > 0,
-        icon: Icons.shopping_bag_outlined,
-        accentColor: AppColor.secondary,
         sparklineData: ordersSparkline.any((v) => v > 0) ? ordersSparkline : null,
       ),
       KpiMetricCard(
@@ -77,8 +64,6 @@ class DashboardKpiGrid extends StatelessWidget {
             ? 'kpi_low_stock_urgent'.trParams({'count': analytics.lowStockAlertsCount.toString()})
             : 'kpi_low_stock_healthy'.tr,
         isPositive: analytics.lowStockAlertsCount == 0,
-        icon: Icons.warning_amber_rounded,
-        accentColor: analytics.lowStockAlertsCount > 0 ? AppColor.warning : AppColor.success,
       ),
     ];
 

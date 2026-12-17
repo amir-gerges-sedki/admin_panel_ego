@@ -7,6 +7,7 @@ import '../../../core/helper/responsive_helper.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/localization/locale_bloc.dart';
 import '../../../core/theme/theme_cubit.dart';
+import '../../../core/theme/theme_reveal_wrapper.dart';
 import '../../../features/orders/presentation/cubit/order_cubit.dart';
 import '../../../features/roles/domain/models/admin_role.dart';
 import '../../../features/roles/presentation/cubit/auth_role_cubit.dart';
@@ -714,23 +715,46 @@ class _AdminTopBarState extends State<AdminTopBar> {
               ),
               const SizedBox(width: 4),
 
-              // Theme Toggle Button
+              // Theme Toggle Button with Circular Reveal from Icon
               BlocBuilder<ThemeCubit, ThemeState>(
                 builder: (context, state) {
-                  return IconButton(
-                    tooltip: state.isDarkMode
-                        ? 'light_theme'.tr
-                        : 'dark_theme'.tr,
-                    icon: Icon(
-                      state.isDarkMode
-                          ? Icons.light_mode_outlined
-                          : Icons.dark_mode_outlined,
-                      size: 20,
-                      color: isDark
-                          ? AppColor.textSecondaryDark
-                          : AppColor.textSecondaryLight,
-                    ),
-                    onPressed: () => context.read<ThemeCubit>().toggleTheme(),
+                  return Builder(
+                    builder: (btnCtx) {
+                      return IconButton(
+                        tooltip: state.isDarkMode
+                            ? 'light_theme'.tr
+                            : 'dark_theme'.tr,
+                        icon: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          transitionBuilder: (child, anim) =>
+                              RotationTransition(
+                            turns: Tween(begin: 0.75, end: 1.0).animate(anim),
+                            child: ScaleTransition(scale: anim, child: child),
+                          ),
+                          child: Icon(
+                            state.isDarkMode
+                                ? Icons.light_mode_outlined
+                                : Icons.dark_mode_outlined,
+                            key: ValueKey(state.isDarkMode),
+                            size: 20,
+                            color: isDark
+                                ? AppColor.textSecondaryDark
+                                : AppColor.textSecondaryLight,
+                          ),
+                        ),
+                        onPressed: () {
+                          final renderBox =
+                              btnCtx.findRenderObject() as RenderBox?;
+                          final origin = renderBox?.localToGlobal(
+                            renderBox.size.center(Offset.zero),
+                          );
+                          ThemeRevealWrapper.toggleTheme(
+                            btnCtx,
+                            origin: origin,
+                          );
+                        },
+                      );
+                    },
                   );
                 },
               ),

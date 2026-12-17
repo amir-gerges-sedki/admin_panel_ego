@@ -8,6 +8,7 @@ import 'core/localization/locale_bloc.dart';
 import 'core/theme/app_theme.dart';
 import 'core/services/firebase_service.dart';
 import 'core/theme/theme_cubit.dart';
+import 'core/theme/theme_reveal_wrapper.dart';
 import 'features/accounting/presentation/cubit/accounting_cubit.dart';
 import 'features/reports/presentation/cubit/reports_cubit.dart';
 import 'features/badges/presentation/cubit/badge_cubit.dart';
@@ -119,34 +120,36 @@ class EgoAdminApp extends StatelessWidget {
           create: (_) => sl<SettingsCubit>()..loadSettings(),
         ),
       ],
-      child: BlocBuilder<ThemeCubit, ThemeState>(
-        builder: (context, themeState) {
-          return BlocBuilder<LocaleBloc, LocaleState>(
-            builder: (context, localeState) {
-              return MaterialApp(
-                title: 'EGO Store Admin Panel',
-                debugShowCheckedModeBanner: false,
-                navigatorKey: HelperFun.navigatorKey,
-                scaffoldMessengerKey: HelperFun.messengerKey,
-                theme: AppTheme.lightTheme,
-                darkTheme: AppTheme.darkTheme,
-                themeMode: themeState.themeMode,
-                locale: localeState.locale,
-                supportedLocales: const [
-                  Locale('ar'),
-                  Locale('en'),
-                ],
-                localizationsDelegates: const [
-                  AppLocalizations.delegate,
-                  GlobalMaterialLocalizations.delegate,
-                  GlobalWidgetsLocalizations.delegate,
-                  GlobalCupertinoLocalizations.delegate,
-                ],
-                home: const AdminMainShell(),
-              );
-            },
-          );
-        },
+      child: ThemeRevealWrapper(
+        child: BlocBuilder<ThemeCubit, ThemeState>(
+          builder: (context, themeState) {
+            return BlocBuilder<LocaleBloc, LocaleState>(
+              builder: (context, localeState) {
+                return MaterialApp(
+                  title: 'EGO Store Admin Panel',
+                  debugShowCheckedModeBanner: false,
+                  navigatorKey: HelperFun.navigatorKey,
+                  scaffoldMessengerKey: HelperFun.messengerKey,
+                  theme: AppTheme.lightTheme,
+                  darkTheme: AppTheme.darkTheme,
+                  themeMode: themeState.themeMode,
+                  locale: localeState.locale,
+                  supportedLocales: const [
+                    Locale('ar'),
+                    Locale('en'),
+                  ],
+                  localizationsDelegates: const [
+                    AppLocalizations.delegate,
+                    GlobalMaterialLocalizations.delegate,
+                    GlobalWidgetsLocalizations.delegate,
+                    GlobalCupertinoLocalizations.delegate,
+                  ],
+                  home: const AdminMainShell(),
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }
